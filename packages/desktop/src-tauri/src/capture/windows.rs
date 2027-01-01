@@ -5432,6 +5432,16 @@ unsafe fn may_be_editable_condition(uia: &IUIAutomation) -> Option<IUIAutomation
     uia.CreateOrCondition(&field, &pattern).ok()
 }
 
+thread_local! {
+    /// Temporary measurement for #1293: set while a click is settled.
+    static TMP_1293: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Temporary measurement for #1293: whether this thread settles a click now.
+fn tmp_1293_on() -> bool {
+    TMP_1293.with(std::cell::Cell::get)
+}
+
 /// The nodes in `scope`'s subtree (`scope` itself included or not, as
 /// `tree_scope` says) that are editable, as a whole or in part, each fetched
 /// with its facts cached where `request` is given. `None` when the search
@@ -5444,27 +5454,69 @@ unsafe fn editable_nodes_in(
     request: Option<&IUIAutomationCacheRequest>,
 ) -> Option<Vec<IUIAutomationElement>> {
     let condition = may_be_editable_condition(uia)?;
+    let tmp_started = Instant::now();
     let found = match request {
         Some(request) => scope.FindAllBuildCache(tree_scope, &condition, request),
         None => scope.FindAll(tree_scope, &condition),
-    }
-    .ok()?;
-    let count = found.Length().ok()?;
+    };
+    let found = match found {
+        Ok(found) => found,
+        Err(e) => {
+            if tmp_1293_on() {
+                eprintln!(
+                    "tmp-1293 find failed code={:#x} ms={}",
+                    e.code().0,
+                    tmp_started.elapsed().as_millis()
+                );
+            }
+            return None;
+        }
+    };
+    let count = match found.Length() {
+        Ok(count) => count,
+        Err(e) => {
+            if tmp_1293_on() {
+                eprintln!("tmp-1293 find length failed code={:#x}", e.code().0);
+            }
+            return None;
+        }
+    };
     if count > MAX_SEARCH_HITS {
+        if tmp_1293_on() {
+            eprintln!("tmp-1293 find too-many hits={count}");
+        }
         return None;
     }
     let mut editable = Vec::new();
     for i in 0..count {
-        let node = found.GetElement(i).ok()?;
+        let node = match found.GetElement(i) {
+            Ok(node) => node,
+            Err(e) => {
+                if tmp_1293_on() {
+                    eprintln!("tmp-1293 find element {i} failed code={:#x}", e.code().0);
+                }
+                return None;
+            }
+        };
         let facts = node_facts(&node, request.is_some());
         if node_editability(uia, &node, &facts, timing::ExtraReads::Always)
             != Editability::NotEditable
         {
             if editable.len() == MAX_EDITABLE_HITS {
+                if tmp_1293_on() {
+                    eprintln!("tmp-1293 find too-many editable");
+                }
                 return None;
             }
             editable.push(node);
         }
+    }
+    if tmp_1293_on() {
+        eprintln!(
+            "tmp-1293 find hits={count} editable={} ms={}",
+            editable.len(),
+            tmp_started.elapsed().as_millis()
+        );
     }
     Some(editable)
 }
@@ -5551,17 +5603,33 @@ unsafe fn search_held_regions(
     let Ok(walker) = walker else {
         return (HeldRegions::Unknown, TextsBeside::default());
     };
+    let tmp_started = Instant::now();
+    let tmp_no_id = std::cell::Cell::new(0u32);
+    let tmp_no_parent = std::cell::Cell::new(0u32);
+    let tmp_gone = std::cell::Cell::new(0u32);
+    let tmp_not_gone = std::cell::Cell::new(0u32);
+    let tmp_editable = editable.len();
     let regions = held_regions_found(
         chain,
         window_root_offset,
         editable,
-        |node| node_facts(node, up.is_some()).runtime_id,
         |node| {
-            match &up {
+            let id = node_facts(node, up.is_some()).runtime_id;
+            if id.is_empty() {
+                tmp_no_id.set(tmp_no_id.get() + 1);
+            }
+            id
+        },
+        |node| {
+            let parent = match &up {
                 Some(request) => walker.GetParentElementBuildCache(node, request),
                 None => walker.GetParentElement(node),
             }
-            .ok()
+            .ok();
+            if parent.is_none() {
+                tmp_no_parent.set(tmp_no_parent.get() + 1);
+            }
+            parent
         },
         |start, stopped| {
             // Only facts the search kept answer for a node no longer there:
@@ -5571,12 +5639,28 @@ unsafe fn search_held_regions(
             };
             let said_password =
                 node_facts(start, true).is_password || node_facts(stopped, true).is_password;
-            may_skip_gone(
+            let skip = may_skip_gone(
                 node_no_longer_there(start) && node_no_longer_there(stopped),
                 said_password,
-            )
+            );
+            if skip {
+                tmp_gone.set(tmp_gone.get() + 1);
+            } else {
+                tmp_not_gone.set(tmp_not_gone.get() + 1);
+            }
+            skip
         },
     );
+    if tmp_1293_on() {
+        eprintln!(
+            "tmp-1293 walks editable={tmp_editable} no_id={} no_parent={} gone={} not_gone={} ms={} regions={regions:?}",
+            tmp_no_id.get(),
+            tmp_no_parent.get(),
+            tmp_gone.get(),
+            tmp_not_gone.get(),
+            tmp_started.elapsed().as_millis()
+        );
+    }
     (regions, texts)
 }
 
@@ -5606,15 +5690,26 @@ unsafe fn settle_pre_captured(
     x: i32,
     y: i32,
 ) -> Option<Settlement> {
+    let tmp_started = Instant::now();
     if !searches_for_regions(
         window_handle,
         &get_class_name(HWND(window_handle as isize as *mut _)),
     ) {
+        eprintln!("tmp-1293 settle no-search");
         return None;
     }
-    let window_root = uia
-        .ElementFromHandle(UIA_HWND(window_handle as isize as *mut _))
-        .ok()?;
+    let window_root = match uia.ElementFromHandle(UIA_HWND(window_handle as isize as *mut _)) {
+        Ok(root) => root,
+        Err(e) => {
+            eprintln!(
+                "tmp-1293 settle root-gone code={:#x} is_window={}",
+                e.code().0,
+                IsWindow(Some(HWND(window_handle as isize as *mut _))).as_bool()
+            );
+            return None;
+        }
+    };
+    let tmp_root_ms = tmp_started.elapsed().as_millis();
     let live_element = uia.ElementFromPoint(POINT { x, y }).ok();
     let (live_chain, live_root_offset) = match &live_element {
         Some(element) => {
@@ -5628,12 +5723,14 @@ unsafe fn settle_pre_captured(
         }
         None => (Vec::new(), None),
     };
+    let tmp_live_ms = tmp_started.elapsed().as_millis();
+    let tmp_shown = IsWindowVisible(HWND(window_handle as isize as *mut _)).as_bool();
     let another_window = point_shows_another_window(
         &props.chain,
         props.window_root_offset,
         &live_chain,
         live_root_offset,
-        IsWindowVisible(HWND(window_handle as isize as *mut _)).as_bool(),
+        tmp_shown,
     );
 
     // What the labelling element holds, where the element at the point is
@@ -5651,6 +5748,8 @@ unsafe fn settle_pre_captured(
         .filter(|label| get_string_property(label, UIA_NamePropertyId) == props.labeled_by)
         .and_then(|label| holds_editable_region(uia, &label));
 
+    let tmp_label_ms = tmp_started.elapsed().as_millis();
+    TMP_1293.with(|on| on.set(true));
     let (searched, texts_beside) = search_held_regions(
         uia,
         &window_root,
@@ -5658,7 +5757,40 @@ unsafe fn settle_pre_captured(
         props.window_root_offset,
         UiaView::Control,
     );
+    TMP_1293.with(|on| on.set(false));
+    let tmp_searched = format!("{searched:?}");
     let held_regions = settled_regions(&props.chain, another_window, &live_chain, searched);
+    {
+        // Temporary measurement for #1293: what the settling read, by node of
+        // the chain read at the click.
+        let again: Vec<&str> = props
+            .chain
+            .iter()
+            .map(|node| {
+                match live_chain.iter().find(|live| {
+                    !node.runtime_id.is_empty() && live.runtime_id == node.runtime_id
+                }) {
+                    Some(live) if live.name == node.name => "same",
+                    Some(_) => "renamed",
+                    None => "absent",
+                }
+            })
+            .collect();
+        let tags: Vec<&str> = props.chain.iter().map(|node| node.tag.as_str()).collect();
+        let live_tags: Vec<&str> = live_chain.iter().map(|node| node.tag.as_str()).collect();
+        let held: Vec<Option<&str>> = props
+            .chain
+            .iter()
+            .map(|node| texts_beside.tmp_1293_hit(&node.name))
+            .collect();
+        eprintln!(
+            "tmp-1293 settle root_ms={tmp_root_ms} live_ms={tmp_live_ms} label_ms={tmp_label_ms} total_ms={} live_found={} shown={tmp_shown} another_window={another_window} same_element={same_element} root={:?} live_root={live_root_offset:?} tags={tags:?} live_tags={live_tags:?} again={again:?} searched={tmp_searched} settled={held_regions:?} texts={} held_by_text={held:?}",
+            tmp_started.elapsed().as_millis(),
+            live_element.is_some(),
+            props.window_root_offset,
+            texts_beside.0.len(),
+        );
+    }
     Some(Settlement {
         held_regions,
         texts_beside,
@@ -7131,7 +7263,15 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         };
         // No answer is a search that did not complete: names are withheld
         // only as what the chain itself reports says.
-        settled(element, found.unwrap_or_default())
+        let tmp_answered = found.is_some();
+        let out = settled(element, found.unwrap_or_default());
+        eprintln!(
+            "tmp-1293 settled tag={} answered={tmp_answered} named={} selector={}",
+            out.tag,
+            out.name.is_some(),
+            out.selector
+        );
+        out
     }
 
     fn focused_element_marked(&self) -> Option<ElementDescription> {

@@ -418,6 +418,14 @@ pub const MAX_TEXT_BESIDE: usize = 4096;
 pub struct TextsBeside(pub Vec<String>);
 
 impl TextsBeside {
+    /// Temporary measurement for #1293: the first of the texts `name` holds.
+    pub fn tmp_1293_hit(&self, name: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|text| name_holds_text(name, text))
+            .map(String::as_str)
+    }
+
     /// Whether `name` holds one of the texts ([`name_holds_text`]).
     fn held_by(&self, name: &str) -> bool {
         self.0.iter().any(|text| name_holds_text(name, text))

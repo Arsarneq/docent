@@ -1,0 +1,73 @@
+# Temporary measurement for #1293, removed before any pull request: the Save As
+# click of the desktop end-to-end suite, repeated on hosted runners, with extra
+# lines in the app's log. Runs only on a push to this branch, reads no secret
+# and writes nothing but its log.
+name: tmp 1293
+
+on:
+  push:
+    branches: [claude/project-thread-vjy17g]
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  measure:
+    timeout-minutes: 75
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      # Other pull requests' jobs run beside these.
+      max-parallel: 6
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Sync shared code
+        run: npm run sync-shared
+
+      - name: Build desktop frontend dist
+        run: node scripts/build-desktop-dist.js
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Restore cargo registry and build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/desktop/src-tauri/target
+          key: ${{ runner.os }}-cargo-e2e-${{ hashFiles('packages/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-e2e-
+
+      - name: Build the app
+        working-directory: packages/desktop/src-tauri
+        timeout-minutes: 30
+        run: cargo build --release --features tauri/custom-protocol
+
+      - name: Install suite dependencies
+        working-directory: packages/desktop/tests/e2e
+        run: npm ci
+
+      - name: Measure
+        working-directory: packages/desktop/tests/e2e
+        timeout-minutes: 50
+        run: npx playwright test specs/tmp-1293.spec.js --repeat-each 50 --retries 0 --trace off

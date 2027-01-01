@@ -3664,6 +3664,10 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                     backend.end_value_watch();
                 }
                 if matches!(message, WorkerMessage::PointerPressed) {
+                    eprintln!(
+                        "tmp-1293 typing worker told of a press thread={:?}",
+                        std::thread::current().id()
+                    );
                     if let Some(key) = state.last_key.as_mut() {
                         key.pointer_after = true;
                     }
@@ -5656,6 +5660,11 @@ fn handle_click<B: AccessibilityBackend>(
             // The pre-capture described the element pressed — use it, with
             // the names the search of its window allows (the pre-capture,
             // which the hook waits on, runs none).
+            eprintln!(
+                "tmp-1293 click reached after_ms={} thread={:?}",
+                current_timestamp_ms().saturating_sub(raw.timestamp),
+                std::thread::current().id()
+            );
             let mut el = backend.settle_names(pre.clone(), raw.screen_x, raw.screen_y);
             // Described at the input, while the hook waited on it.
             el.described_after_ms = Some(0);
