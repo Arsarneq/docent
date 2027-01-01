@@ -344,9 +344,10 @@ $np = Start-Process notepad.exe -PassThru
 try {
   # The guard that waits for the Open dialog has 20 s: in 700 runs on the
   # windows-2022 runner image, from the guard before it to the dialog shown
-  # took up to 9 s. A run that passes 20 s stops with exit 3: measure that
-  # span again before the number changes. What a waiting guard waits for:
-  # README.md, section Steps file.
+  # took up to 9 s (the time between the two "guard waited" lines printed
+  # below). A run that passes 20 s stops with exit 3: measure that span again
+  # before the number changes. What a waiting guard waits for: README.md,
+  # section Steps file.
   $rc = Invoke-Drive @(
     @{ window = @{ process = 'notepad.exe' }; within = 10000 },
     @{ key = 'ctrl+o' },
