@@ -13,12 +13,13 @@ const NOTEPAD = { window: { process: 'notepad.exe' } };
 const SAVE_AS = { window: { process: 'notepad.exe', title: '^Save As$' }, within: 10_000 };
 
 // How the input is given: as the suite's test gives it, with a pause before
-// the click, and with the keys further apart.
+// the click, and with the keys further apart. TMP_1293_ONLY names the one to
+// run where the others are left out.
 const variants = [
   { id: 'as-is', before: [], gapMs: 30 },
   { id: 'pause', before: [{ wait: 1500 }], gapMs: 30 },
   { id: 'slow', before: [], gapMs: 80 },
-];
+].filter((v) => !process.env.TMP_1293_ONLY || v.id === process.env.TMP_1293_ONLY);
 
 for (const variant of variants) {
   test(`tmp_1293 ${variant.id}`, async ({ app, notepad, scratch }, testInfo) => {

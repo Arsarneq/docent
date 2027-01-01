@@ -1,7 +1,8 @@
 # Temporary measurement for #1293, removed before any pull request: the Save As
-# click of the desktop end-to-end suite, repeated on hosted runners, with extra
-# lines in the app's log. Runs only on a push to this branch, reads no secret
-# and writes nothing but its log.
+# click of the desktop end-to-end suite, once on each of many fresh hosted
+# runners, after the tests that run before it in the suite, with extra lines in
+# the app's log. Runs only on a push to this branch, reads no secret and writes
+# nothing but its log.
 name: tmp 1293
 
 on:
@@ -21,14 +22,16 @@ env:
 
 jobs:
   measure:
-    timeout-minutes: 75
+    timeout-minutes: 20
     runs-on: windows-2022
     strategy:
       fail-fast: false
       # Other pull requests' jobs run beside these.
-      max-parallel: 5
+      max-parallel: 10
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        a:
+          [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+        b: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,6 +43,10 @@ jobs:
 
       - name: Install root dependencies
         run: npm ci
+
+      - name: Input driver test
+        timeout-minutes: 5
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packages/desktop/tests/e2e/driver/drive.test.ps1
 
       - name: Sync shared code
         run: npm run sync-shared
@@ -74,5 +81,7 @@ jobs:
 
       - name: Measure
         working-directory: packages/desktop/tests/e2e
-        timeout-minutes: 50
-        run: npx playwright test specs/tmp-1293.spec.js --repeat-each 50 --retries 0 --trace off
+        timeout-minutes: 10
+        env:
+          TMP_1293_ONLY: as-is
+        run: npx playwright test specs/ime-composition.spec.js specs/isolation-guard.spec.js specs/notepad-basics.spec.js specs/tmp-1293.spec.js --grep-invert regression_1109 --retries 0 --trace off
