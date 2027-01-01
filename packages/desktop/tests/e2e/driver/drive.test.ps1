@@ -179,9 +179,10 @@ function Get-Front {
 }
 
 # Waits until the window in front has this title, and returns its last look.
-# It ends as soon as that holds. Ten seconds is the limit, the one this
-# file's waiting guards give a window of Notepad's; past it the check on what
-# this returns fails and says what was in front.
+# It ends as soon as that holds. Ten seconds is the limit: in 700 runs on the
+# windows-2022 runner image the whole check that waits here, the target's
+# start included, took under 6 s. Past it the check on what this returns
+# fails and says what was in front.
 function Wait-Front($title) {
   $deadline = (Get-Date).AddSeconds(10)
   do {
@@ -341,10 +342,16 @@ try {
 # closes the dialog.
 $np = Start-Process notepad.exe -PassThru
 try {
+  # The guard that waits for the Open dialog has 20 s: in 700 runs on the
+  # windows-2022 runner image, from the guard before it to the dialog shown
+  # took up to 9 s (the time between the two "guard waited" lines printed
+  # below). A run that passes 20 s stops with exit 3: measure that span again
+  # before the number changes. What a waiting guard waits for: README.md,
+  # section Steps file.
   $rc = Invoke-Drive @(
     @{ window = @{ process = 'notepad.exe' }; within = 10000 },
     @{ key = 'ctrl+o' },
-    @{ window = @{ process = 'notepad.exe'; title = '^Open$' }; within = 10000 },
+    @{ window = @{ process = 'notepad.exe'; title = '^Open$' }; within = 20000 },
     @{ click = @{ id = '2'; control = 'Button' } }
   )
   Say ($rc -eq 0) 'a click on a button of an owned dialog exits 0' "(rc=$rc)"
