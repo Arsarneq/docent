@@ -14,7 +14,10 @@ export default {
   // process's globals: a process per file, each spreading over every core,
   // made the parallel runs fight for the cores, and the 2026-12-07 run
   // exceeded its job's bound. Measured on four cores, eight runs four at a
-  // time: 12.5 s with a process per file, 5.2 s in one process.
+  // time: 12.5 s with a process per file, 5.2 s in one process. One process also
+  // means that a hook at the top of a file runs around every test of every file
+  // here, so a hook that waits belongs inside its own file's `describe`. No
+  // check sees one that stands outside; the weekly job's time shows it.
   commandRunner: {
     command: [
       'node --test-concurrency=1 --test-isolation=none --test',
