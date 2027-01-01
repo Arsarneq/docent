@@ -6,8 +6,10 @@
 # real input into it with drive.ps1, and reads back what the box holds when the
 # window closes, and clicks Notepad's edit box by its control id. The window also has a Win32 menu bar (Tools, Add M, which
 # writes M into the box), for the menu case, and a button, "click-me", that writes L into
-# the box on a left click and R on a right click, for the mouse case. Takes
-# over the keyboard and the mouse for about half a minute: run it only
+# the box on a left click and R on a right click, for the mouse case. For
+# case 15 it also has a window it owns (title "input-driver-owned"), which it
+# puts in front before it shows it. Takes over the keyboard and the mouse
+# while it runs (README.md, section Files, says for how long): run it only
 # on a machine nobody is using. Cases 1 and 4 add their AltGr and layout-key
 # parts on a Danish layout only; case 12 sets the Danish layout itself, and
 # case 14 runs on the US layout only.
@@ -47,10 +49,47 @@ function Test-FoundBy($what) {
 
 # The target window: a separate process, so its message loop runs while this
 # script waits on the driver. It writes the box's text (UTF-8, no BOM) to
-# $out when it closes, and closes itself after 40 s if nothing closes it.
+# $out when it closes, and closes itself after 40 s, or 120 s with
+# -OwnedShownOn, if nothing closes it, also while a case is still running: a
+# driver run after that does not find it.
 # With -LateMs the window opens that long after its process starts and the
 # function returns at once, for the waiting guard's case.
-function Start-Target($out, [int]$LateMs = 0) {
+# With -OwnedShownOn the window owns a second one (title "input-driver-owned",
+# one button, "owned-button", that writes O into the box and closes the owned
+# window), created with the first and not shown. F8 in the main window puts
+# the owned one in front, still not shown, and the target shows it once a file
+# exists at that path.
+function Start-Target($out, [int]$LateMs = 0, [string]$OwnedShownOn = '') {
+  $closeMs = 40000
+  $owned = ''
+  if ($OwnedShownOn) {
+    # Case 15's driver runs and waits can take longer than 40 s on a slow
+    # machine; its finally closes the target as soon as the case ends.
+    $closeMs = 120000
+    # No double quote in the text: it is handed to the process on its command
+    # line, which would take the quotes out. The owned window is made topmost
+    # only as it is shown: it has to be, to stand above the main window, which
+    # is topmost, and made topmost when it was created it was in front at once,
+    # before any F8.
+    $owned = @"
+`$q = [string][char]34
+Add-Type -Namespace InputDriverTarget -Name Front -MemberDefinition ('[DllImport(' + `$q + 'user32.dll' + `$q + ')] public static extern bool SetForegroundWindow(IntPtr h);')
+`$o = New-Object Windows.Forms.Form
+`$o.Text = 'input-driver-owned'
+`$o.Width = 300; `$o.Height = 120
+`$ob = New-Object Windows.Forms.Button
+`$ob.Text = 'owned-button'; `$ob.Dock = 'Fill'
+`$ob.add_Click({ `$t.AppendText('O'); `$o.Close() })
+`$o.Controls.Add(`$ob)
+`$f.KeyPreview = `$true
+`$f.add_Shown({ `$o.Owner = `$f; [void]`$o.Handle })
+`$f.add_KeyDown({ if (`$_.KeyCode -eq 'F8') { [void][InputDriverTarget.Front]::SetForegroundWindow(`$o.Handle) } })
+`$watch = New-Object Windows.Forms.Timer
+`$watch.Interval = 100
+`$watch.add_Tick({ if (Test-Path -LiteralPath '$OwnedShownOn') { `$watch.Stop(); `$o.TopMost = `$true; `$o.Show() } })
+`$watch.Start()
+"@
+  }
   $form = @"
 Start-Sleep -Milliseconds $LateMs
 Add-Type -AssemblyName System.Windows.Forms
@@ -72,10 +111,11 @@ Add-Type -AssemblyName System.Windows.Forms
 `$add.add_Click({ `$t.AppendText('M') })
 `$f.Menu = `$m
 `$timer = New-Object Windows.Forms.Timer
-`$timer.Interval = 40000
+`$timer.Interval = $closeMs
 `$timer.add_Tick({ `$f.Close() })
 `$timer.Start()
 `$f.add_Shown({ `$f.Activate(); `$t.Focus() })
+$owned
 `$f.add_FormClosing({ [IO.File]::WriteAllText('$out', `$t.Text, (New-Object Text.UTF8Encoding `$false)) })
 [Windows.Forms.Application]::Run(`$f)
 "@
@@ -122,6 +162,34 @@ function Close-Target($p) {
     [void]$p.CloseMainWindow()
     if (-not $p.WaitForExit(5000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
   } catch { }
+}
+
+# The window in front as Windows gives it: its title, and whether Windows
+# counts it as shown.
+Add-Type -Namespace InputDriverTest -Name Front -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+'@
+function Get-Front {
+  $h = [InputDriverTest.Front]::GetForegroundWindow()
+  $s = New-Object Text.StringBuilder 512
+  [void][InputDriverTest.Front]::GetWindowText($h, $s, 512)
+  return @{ title = $s.ToString(); shown = [InputDriverTest.Front]::IsWindowVisible($h) }
+}
+
+# Waits until the window in front has this title, and returns its last look.
+# It ends as soon as that holds. Ten seconds is the limit, the one this
+# file's waiting guards give a window of Notepad's; past it the check on what
+# this returns fails and says what was in front.
+function Wait-Front($title) {
+  $deadline = (Get-Date).AddSeconds(10)
+  do {
+    $w = Get-Front
+    if ($w.title -ceq $title) { break }
+    Start-Sleep -Milliseconds 50
+  } while ((Get-Date) -lt $deadline)
+  return $w
 }
 
 $guard = @{ window = @{ process = $host_name; title = '^input-driver-test$' } }
@@ -281,10 +349,60 @@ try {
   )
   Say ($rc -eq 0) 'a click on a button of an owned dialog exits 0' "(rc=$rc)"
   Say (Test-FoundBy "id '2' control Button") 'the owned dialog''s button was found' ''
+  # What the waiting guards saw, on a green run too: whether the dialog was in
+  # front before Windows showed it, and by the lines' times for how long.
+  Get-Content $script:lastLog | Where-Object { $_ -match ' guard(''s window in front, not shown yet| waited) ' } | ForEach-Object { Write-Host "  wait: $_" }
   # The dialog gone, a guard that names it is not met (exit 3).
   $rc = Invoke-Drive @(@{ window = @{ process = 'notepad.exe'; title = '^Open$' }; within = 1500 }, @{ key = 'esc' })
-  Say ($rc -eq 3) 'the click closed the dialog' "(rc=$rc)"
+  Say (($rc -eq 3) -and ($script:lastSaid -match 'not the one the steps named')) 'the click closed the dialog' "(rc=$rc, said '$($script:lastSaid.Trim())')"
 } finally { Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
+
+# Case 15: a waiting guard goes on only when its window is in front and
+# shown. Regression: #1285 (https://github.com/Arsarneq/docent/issues/1285),
+# where case 13's click found no button in Notepad's Open dialog: Windows had
+# put the dialog in front before it showed it, and the waiting guard went on
+# (what a waiting guard waits for, and why: README.md, section Steps file).
+# Here the target's owned window is in that state for as long as the case
+# wants: F8 puts it in front, not shown, and the signal file has the target
+# show it.
+$out = Join-Path $work 'case15.txt'
+$showOn = Join-Path $work 'case15-show'
+$ownedWindow = @{ process = $host_name; title = '^input-driver-owned$' }
+$p = Start-Target $out -OwnedShownOn $showOn
+try {
+  # The state the case is about: without it the runs below say nothing.
+  $rc = Invoke-Drive @($guard, @{ key = 'f8' })
+  $front = Wait-Front 'input-driver-owned'
+  Say (($rc -eq 0) -and ($front.title -ceq 'input-driver-owned') -and (-not $front.shown)) 'the owned window is in front and Windows does not count it as shown' "(rc=$rc, in front '$($front.title)', shown $($front.shown))"
+  # A guard with no "within" does not wait for the window to be shown: the
+  # key goes out, and the click then finds nothing. F9 does nothing in the
+  # target.
+  $rc = Invoke-Drive @(@{ window = $ownedWindow }, @{ key = 'f9' }, @{ click = @{ name = 'owned-button' } })
+  Say (($rc -eq 5) -and ($script:lastSaid -match "matched 0 element\(s\) in the guard's windows")) 'under a guard with no wait, a click in a window that is in front and not shown finds nothing (exit 5)' "(rc=$rc, said '$($script:lastSaid.Trim())')"
+  $last15 = @(Get-Content $script:lastLog) | Select-Object -Last 1
+  Say ($last15 -match " foreground at the last look: process=$([regex]::Escape($host_name)) title='input-driver-owned' shown=False guard=True`$") 'the log of an element not found ends with the window in front, whether it met the guard and whether it was shown' "(last line '$last15')"
+  # The defect: the waiting guard went on here. 1500 ms is the wait case 13
+  # gives a guard that is not to be met.
+  $rc = Invoke-Drive @(@{ window = $ownedWindow; within = 1500 }, @{ key = 'f9' })
+  Say (($rc -eq 3) -and ($script:lastSaid -match 'Windows did not show it within 1500 ms')) 'regression_1285_waiting_guard_stops_while_not_shown: a waiting guard whose window is in front and not shown in time exits 3 and says so' "(rc=$rc, said '$($script:lastSaid.Trim())')"
+  # A wait of 0 is one look, and it stops the same way.
+  $rc = Invoke-Drive @(@{ window = $ownedWindow; within = 0 }, @{ key = 'f9' })
+  Say (($rc -eq 3) -and ($script:lastSaid -match 'Windows did not show it within 0 ms')) 'a waiting guard with a wait of 0 looks once: its window in front and not shown, it exits 3 and says so' "(rc=$rc, said '$($script:lastSaid.Trim())')"
+  # The target shows the window, and the waiting guard waits for that.
+  [IO.File]::WriteAllText($showOn, '')
+  $rc = Invoke-Drive @(
+    @{ window = $ownedWindow; within = 10000 },
+    @{ click = @{ name = 'owned-button' } },
+    @{ window = $guard.window; within = 10000 },
+    $close
+  )
+  $p.WaitForExit(10000) | Out-Null
+  $got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
+  Say (($rc -eq 0) -and ($got -ceq 'O')) 'regression_1285_waiting_guard_goes_on_when_shown: with the window shown the waiting guard goes on and the click reaches its button' "(rc=$rc, got '$got', wanted 'O')"
+} finally {
+  Close-Target $p
+  Remove-Item -LiteralPath $showOn -Force -ErrorAction SilentlyContinue
+}
 
 # Case 11: every way a run ends leaves no key down and Caps Lock as the run
 # found it. The first run turns Caps Lock on and types a, the second holds
