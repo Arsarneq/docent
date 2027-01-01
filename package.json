@@ -83,6 +83,11 @@
     "vectors:assemble:desktop": "node scripts/corpus-assemble-desktop-vectors.js",
     "vectors:check:desktop": "npm run vectors:produce:desktop && npm run vectors:assemble:desktop && node --test --import ./packages/shared/tests/support/git-env-preload.js packages/shared/tests/unit/conformance-vectors.test.js"
   },
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false,
+    "lefthook": true
+  },
   "overrides": {
     "js-yaml": "^4.2.0",
     "markdown-it": "^14.3.2",

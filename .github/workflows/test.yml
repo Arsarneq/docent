@@ -89,7 +89,7 @@ jobs:
               - 'corpus/**'
             # Environment-wide inputs every job's build/run depends on: this
             # workflow, the composite actions it loads, and the root npm
-            # manifests. Fires the full matrix (fixes the `.github/actions/**`
+            # manifests and settings. Fires the full matrix (fixes the `.github/actions/**`
             # under-trigger). Sibling workflows and root configs set a flag only
             # where a path-filtered job's run depends on them (this list, and
             # .c8rc.json on the ci bucket) or a test suite holds them
@@ -101,6 +101,7 @@ jobs:
               - '.github/actions/**'
               - 'package.json'
               - 'package-lock.json'
+              - '.npmrc'
             # The scripts a NON-unit test job actually executes, plus their
             # scripts/-local import/spawn closure — the only script set the
             # heavy Windows/Playwright/corpus jobs need. Kept equal to that

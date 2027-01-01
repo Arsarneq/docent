@@ -110,7 +110,7 @@ describe('httpRequest — bound transport', () => {
   });
 });
 
-describe('httpRequest — the request policy (DI-11, both platforms)', () => {
+describe('httpRequest — the request policy (DI-12, both platforms)', () => {
   it('regression_noissue_refuses_plaintext_http_to_a_lan_host_before_sending', async () => {
     let called = false;
     globalThis.fetch = async () => {
