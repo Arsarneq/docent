@@ -174,10 +174,8 @@ jobs:
 
       - uses: ./.github/actions/debug-env
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
 
       # The key's version segment states the version the install below pins, in
       # full, so that bumping the pin misses this cache and fetches the new

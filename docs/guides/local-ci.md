@@ -233,11 +233,11 @@ The Rust runs need the frontend dist directory to exist. Run `npm run build:desk
 
 ## One-time config
 
-`act` needs a runner image that has Node and the usual tools. Its default "micro" image is too small. In `~/.actrc`, map the workflow's `ubuntu-latest` to a `catthehacker` image:
+`act` needs a runner image that has Node and the usual tools. Its default "micro" image is too small. In `~/.actrc`, map the workflow's `ubuntu-latest` to a `catthehacker` image. The `rust-latest` one is named because the jobs that install Rust need rustup, which the plain `act-latest` image does not have:
 
 ```text
--P ubuntu-latest=catthehacker/ubuntu:act-latest
--P ubuntu-24.04=catthehacker/ubuntu:act-latest
+-P ubuntu-latest=catthehacker/ubuntu:rust-latest
+-P ubuntu-24.04=catthehacker/ubuntu:rust-latest
 -P ubuntu-22.04=catthehacker/ubuntu:act-22.04
 ```
 

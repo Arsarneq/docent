@@ -59,12 +59,11 @@
  * two spellings cargo treats alike but that differ as text — a reordered pair,
  * a long form against its short one — read as drift, which is a false red
  * rather than a false green, and the register records one if it ever happens.
- * One asymmetry sits outside every leg and is recorded here rather than papered
- * over: the jobs running these steps install their Rust toolchain separately
- * and only one of them requests the `clippy` component, the other's step
- * running green all the same. This check holds what the jobs RUN, never how the
- * tool came to be there, so a component list that changes underneath the run
- * lines stays review-held.
+ * One thing sits outside every leg and is recorded here: the `clippy`
+ * component is there because `rust-toolchain.toml` at the repository root asks
+ * for it, for every job that installs Rust. This check holds what the jobs RUN,
+ * never how the tool came to be there, so a component list that changes
+ * underneath the run lines stays review-held.
  *
  * Usage:
  *   node scripts/check-clippy-invocation.js  # or: npm run check:clippy-invocation

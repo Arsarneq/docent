@@ -261,6 +261,7 @@
         "lefthook.yml",
         "package.json",
         "package-lock.json",
+        "rust-toolchain.toml",
         "eslint.config.js",
         "stryker.*.mjs",
         ".*"
@@ -379,6 +380,16 @@
       "path": "packages/shared/tests/unit/corpus-port-reserved.test.js",
       "reason": "Unit test of the suite workflow's step that reserves the corpus page server's port: it holds .github/workflows/test.yml to what the corpus page's Run surface states.",
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/setup-rust.test.js",
+      "reason": "Unit test of the composite action that installs Rust in CI: it holds the action's script to what the CI guide states about the pinned Rust version.",
+      "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "reason": "The Rust version every cargo command in the repository runs under. The CI guide states the pin, what holds it and how it is raised, so that guide alone governs it; the disposition check exempts a diff that only changes the version.",
+      "governed-by": ["docs/guides/ci.md"]
     },
     {
       "path": "packages/shared/tests/unit/report-clause-doc-words.test.js",
@@ -651,13 +662,15 @@
     },
     {
       "path": "scripts/check-test-inventory.js",
-      "reason": "The test-inventory check and the shared readers of docs and sources that other checks use. It holds the registered suite inventories, the coverage lists and the mutation kill sets and mutate scope, so the suite, coverage and mutation docs govern it. The surface checks verify their clauses through its readers, so the clause docs do too; the desktop suite doc is coupled a second time, because the check of its serviced-command list runs on the list reader here (DSH-1). The docs-governance guide states what declares a test case, which the clause-registry check reads through it. A clause citation into this file that names a doc not listed here is a recorded exception at the clause-governance check.",
+      "reason": "The test-inventory check and the shared readers of docs and sources that other checks use. It holds the registered suite inventories, the coverage lists and the mutation kill sets and mutate scope, so the suite, coverage and mutation docs and the test index govern it. The surface checks verify their clauses through its readers, so the clause docs do too; the desktop suite doc is coupled a second time, because the check of its serviced-command list runs on the list reader here (DSH-1). The docs-governance guide states what declares a test case, which the clause-registry check reads through it. A clause citation into this file that names a doc not listed here is a recorded exception at the clause-governance check.",
       "governed-by": [
         "area:ci/release",
         "area:ci/docs-governance",
         "docs/test/strategy/coverage.md",
         "docs/test/strategy/mutation.md",
+        "docs/test/README.md",
         "docs/test/e2e.md",
+        "docs/test/e2e/desktop.md",
         "docs/test/desktop-rust.md",
         "docs/test/integration/desktop.md",
         "docs/test/unit.md",

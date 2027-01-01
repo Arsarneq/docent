@@ -1,10 +1,14 @@
 version: 2
 # Each entry groups its minor and patch version updates into one pull request
 # per directory, except the bindings generator's, whose only dependency is the
-# windows-bindgen pin, and the root npm and src-tauri entries, which put their
-# Tauri packages in a second group of their own (tauri-js, tauri-crates). Security updates are not grouped (applies-to: version-updates),
+# windows-bindgen pin, the Rust version's, whose only dependency is the version
+# rust-toolchain.toml names, and the root npm and src-tauri entries, which put
+# their Tauri packages in a second group of their own (tauri-js, tauri-crates).
+# Security updates are not grouped (applies-to: version-updates),
 # so each advisory still opens its own pull request as soon as a fix is
 # published, and a major version update arrives on its own pull request.
+# The Rust version is an exception to what is said of advisories here:
+# docs/guides/ci.md, The Rust version is pinned.
 # Dependabot reads a 0.x version as major.minor.patch, so a 0.x line change counts
 # as minor and joins its group; the windows-core pin is excluded from its group,
 # so a line bump of either pin keeps its own pull request
@@ -198,6 +202,17 @@ updates:
     ignore:
       - dependency-name: 'windows-bindgen'
         versions: ['>= 0.101']
+    labels:
+      - 'dependencies'
+      - 'desktop-windows'
+
+  - package-ecosystem: 'rust-toolchain'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
     labels:
       - 'dependencies'
       - 'desktop-windows'
