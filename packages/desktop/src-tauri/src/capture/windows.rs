@@ -5767,9 +5767,10 @@ unsafe fn settle_pre_captured(
             .chain
             .iter()
             .map(|node| {
-                match live_chain.iter().find(|live| {
-                    !node.runtime_id.is_empty() && live.runtime_id == node.runtime_id
-                }) {
+                match live_chain
+                    .iter()
+                    .find(|live| !node.runtime_id.is_empty() && live.runtime_id == node.runtime_id)
+                {
                     Some(live) if live.name == node.name => "same",
                     Some(_) => "renamed",
                     None => "absent",
