@@ -5328,18 +5328,24 @@ mod alt_graph {
                 loaded.truncate(n.max(0) as usize);
                 let hkl = LoadKeyboardLayoutW(
                     windows_core::PCWSTR(wide.as_ptr()),
-                    KLF_ACTIVATE | KLF_SETFORPROCESS,
+                    if tmp_alt::activates() {
+                        KLF_ACTIVATE | KLF_SETFORPROCESS
+                    } else {
+                        0
+                    },
                 );
                 assert!(!hkl.0.is_null(), "layout {id} must load");
                 assert_eq!(hkl.0 as usize & 0xFFFF, language, "layout {id}");
                 // The window's own thread is asked too: with per-window input
                 // languages the process-wide activation can leave it alone.
-                let _ = PostMessageW(
-                    Some(window.hwnd()),
-                    WM_INPUTLANGCHANGEREQUEST,
-                    WPARAM(0),
-                    LPARAM(hkl.0 as isize),
-                );
+                if tmp_alt::posts() {
+                    let _ = PostMessageW(
+                        Some(window.hwnd()),
+                        WM_INPUTLANGCHANGEREQUEST,
+                        WPARAM(0),
+                        LPARAM(hkl.0 as isize),
+                    );
+                }
                 let start = Instant::now();
                 while GetKeyboardLayout(window.thread_id) != hkl
                     && start.elapsed() < Duration::from_secs(2)
@@ -5620,6 +5626,10 @@ mod alt_graph {
     ///   700 ms after it.
     /// - `hold-drop`: as `hold-make`, and it is suspended too from before a
     ///   test puts the layout back until 700 ms after the next test's step.
+    /// - `hold-post`: as `hold-make`, and the step only posts the request to
+    ///   the window, as the end-to-end suite's input driver does.
+    /// - `hold-activate`: as `hold-make`, and the step only activates the
+    ///   layout for the process.
     mod tmp_alt {
         use super::*;
         use docent_desktop_lib::capture::win32_bindings::{
@@ -5636,6 +5646,14 @@ mod alt_graph {
 
         fn mode() -> String {
             std::env::var("TMPALT").unwrap_or_default()
+        }
+
+        pub(super) fn activates() -> bool {
+            mode() != "hold-post"
+        }
+
+        pub(super) fn posts() -> bool {
+            mode() != "hold-activate"
         }
 
         /// Suspends or resumes every ctfmon.exe, and says what came of it.

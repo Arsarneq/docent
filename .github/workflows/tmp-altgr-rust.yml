@@ -46,125 +46,15 @@ jobs:
   measure:
     needs: build
     timeout-minutes: 8
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       # Other pull requests' jobs run beside these.
       max-parallel: 8
       matrix:
-        leg:
-          - look-1
-          - look-2
-          - look-3
-          - look-4
-          - look-5
-          - look-6
-          - look-7
-          - look-8
-          - look-9
-          - look-10
-          - look-11
-          - look-12
-          - look-13
-          - look-14
-          - look-15
-          - look-16
-          - look-17
-          - look-18
-          - look-19
-          - look-20
-          - look-21
-          - look-22
-          - look-23
-          - look-24
-          - look-25
-          - look-26
-          - look-27
-          - look-28
-          - look-29
-          - look-30
-          - look-31
-          - look-32
-          - look-33
-          - look-34
-          - look-35
-          - look-36
-          - look-37
-          - look-38
-          - look-39
-          - look-40
-          - look-41
-          - look-42
-          - look-43
-          - look-44
-          - look-45
-          - look-46
-          - look-47
-          - look-48
-          - look-49
-          - look-50
-          - look-51
-          - look-52
-          - look-53
-          - look-54
-          - look-55
-          - look-56
-          - look-57
-          - look-58
-          - look-59
-          - look-60
-          - look-61
-          - look-62
-          - look-63
-          - look-64
-          - look-65
-          - look-66
-          - look-67
-          - look-68
-          - look-69
-          - look-70
-          - look-71
-          - look-72
-          - look-73
-          - look-74
-          - look-75
-          - look-76
-          - look-77
-          - look-78
-          - look-79
-          - look-80
-          - plain-1
-          - plain-2
-          - plain-3
-          - plain-4
-          - plain-5
-          - plain-6
-          - plain-7
-          - plain-8
-          - plain-9
-          - plain-10
-          - plain-11
-          - plain-12
-          - plain-13
-          - plain-14
-          - plain-15
-          - plain-16
-          - plain-17
-          - plain-18
-          - plain-19
-          - plain-20
-          - hold-make-1
-          - hold-make-2
-          - hold-make-3
-          - hold-make-4
-          - hold-make-5
-          - hold-make-6
-          - hold-drop-1
-          - hold-drop-2
-          - hold-drop-3
-          - hold-drop-4
-          - hold-drop-5
-          - hold-drop-6
+        os: [windows-latest, windows-2022]
+        mode: [hold-make, hold-post, hold-activate]
+        n: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -172,9 +62,9 @@ jobs:
       - name: Run the AltGr tests
         shell: pwsh
         env:
-          LEG: ${{ matrix.leg }}
+          TMPALT: ${{ matrix.mode }}
+          LEG: ${{ matrix.os }} ${{ matrix.mode }} ${{ matrix.n }}
         run: |
-          $env:TMPALT = $env:LEG -replace '-\d+$', ''
           ./capture_integration.exe alt_graph:: --test-threads=1 --nocapture
           "TMPALT RESULT $env:LEG exit $LASTEXITCODE"
           exit 0
