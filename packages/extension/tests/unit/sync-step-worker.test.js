@@ -197,6 +197,21 @@ globalThis.fetch = async (url, opts) => {
   return reply({});
 };
 
+// ─── The clock ─────────────────────────────────────────────────────────────────
+
+const realNow = Date.now;
+/** The machine's clock, which a case may hold still. */
+let machineNow = realNow;
+/**
+ * The earliest time `Date.now` gives. Each panel message moves it past the
+ * message before (`ask`): a person's acts never share a millisecond, and two
+ * versions of a step that do have no order (session format SF-8). The clock
+ * stands still until the machine's has passed this time, so two versions that
+ * one message writes still have no order.
+ */
+let earliestNow = 0;
+let clock = null;
+
 // ─── Driving the worker ────────────────────────────────────────────────────────
 
 /** Let promise chains run; untouched by mocked timers. */
@@ -260,6 +275,7 @@ const NAMING_THE_PANEL = new Set(['RECORDING_OPEN', 'RECORDING_CREATE']);
  */
 function ask(message, documentId = 'panel-a') {
   const sent = NAMING_THE_PANEL.has(message.type) ? { ...message, panel_id: documentId } : message;
+  earliestNow = Date.now() + 1;
   return new Promise((resolve) => messageListener(sent, senderOf(documentId), resolve));
 }
 
@@ -406,11 +422,15 @@ beforeEach(async () => {
   contextQueries = 0;
   platformInfoCalls = 0;
   stalledWrite = null;
+  machineNow = realNow;
+  earliestNow = 0;
+  clock = mock.method(Date, 'now', () => Math.max(earliestNow, machineNow()));
   await startWorker();
 });
 
 afterEach(() => {
   mock.timers.reset();
+  clock.mock.restore();
   // Each start of the worker installs its test handle on the global object;
   // the test that started it takes it away again.
   delete globalThis.__docentCaptureBookkeeping;
@@ -929,23 +949,40 @@ describe('a rename or a reorder while a sync runs (sync protocol SP-6, SP-10)', 
     });
   }
 
+  const reorder = (ids, ...narrations) => ({
+    type: 'STEPS_REORDER',
+    ...ids,
+    orderedLogicalIds: narrations.map((n) => logicalIds(ids).get(n)),
+  });
+
   it('steps reordered while the pull is held are sent by that cycle, and while the push is held by the next', async () => {
     const ids = await agreedTwoSteps();
-    const order = (...narrations) => ({
-      type: 'STEPS_REORDER',
-      ...ids,
-      orderedLogicalIds: narrations.map((n) => logicalIds(ids).get(n)),
-    });
 
-    assert.equal((await whileHeld('GET', order('s2', 's1'))).halted, false);
+    assert.equal((await whileHeld('GET', reorder(ids, 's2', 's1'))).halted, false);
     assert.deepEqual(onServer(ids).steps, ['s2', 's1'], 'reconciled and sent in that cycle');
 
     await ask({ type: 'RECORDING_RENAME', ...ids, name: 'Changed' });
-    assert.equal((await whileHeld('PUT', order('s1', 's2'))).halted, false);
+    assert.equal((await whileHeld('PUT', reorder(ids, 's1', 's2'))).halted, false);
     assert.deepEqual(onServer(ids).steps, ['s2', 's1'], 'the push sent what the step read');
     assert.deepEqual(here(ids).steps, ['s1', 's2'], 'the reorder made meanwhile is kept');
     await ask({ type: 'SYNC_RUN' });
     assert.deepEqual(onServer(ids).steps, ['s1', 's2'], 'and the next cycle sends it');
+  });
+
+  // Regression: #1255. On a fast run two reorders fell in one millisecond, and
+  // the client could show the first. Here the machine's clock stands still, so
+  // only `ask` keeps the reorders apart.
+  // https://github.com/Arsarneq/docent/issues/1255
+  it('regression_1255_panel_messages_never_share_a_millisecond', async () => {
+    const ids = await agreedTwoSteps();
+    const stopped = Date.now();
+    machineNow = () => stopped;
+
+    for (let i = 0; i < 6; i++) {
+      const order = i % 2 ? ['s1', 's2'] : ['s2', 's1'];
+      assert.equal((await ask(reorder(ids, ...order))).ok, true);
+      assert.deepEqual(here(ids).steps, order);
+    }
   });
 });
 
@@ -1306,8 +1343,6 @@ describe('a decision after a later change here (sync protocol SP-16)', () => {
       it(`a step committed while a ${kind} waits, then the ${side} version kept: the next syncs leave both sides alike and nothing waiting`, async () => {
         const { ids, steps, unitRef } = await waiting(kind);
         await LATER['a step committed'](ids, steps);
-        // A decision a person takes is never in the millisecond of the commit.
-        await new Promise((resolve) => setTimeout(resolve, 3));
         const { shown } = shownNow(unitRef);
         const kept = await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side, shown });
         assert.equal(kept.applied, true);
