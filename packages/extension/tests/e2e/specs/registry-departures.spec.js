@@ -12,10 +12,11 @@
  * (stated at each sentinel constant). The route that does leave an
  * append/stream pair, the subframe navigate-away drop, is pinned that way
  * instead (recorder-coverage.spec.js). The set's behaviours do reach the
- * stream, and the handle is what plants the membership they turn on. Each case that observes those structures reaches them through the
- * introspection handle the worker exposes on its own globalThis (extension
- * runtime ERT-5), and the group such a case belongs to is the handle verb its
- * observation rests on — reading, planting, wiping, or stopping. The handle's
+ * stream, and the handle is what plants the membership they turn on. Each
+ * case that observes those structures reaches them through the introspection
+ * handle the worker exposes on its own globalThis (extension runtime ERT-5),
+ * and the group such a case belongs to is the handle verb its observation
+ * rests on — reading, planting, wiping, or stopping. The handle's
  * reachability is stated with the surface it belongs to (extension runtime
  * ERT-5); here it means Playwright's serviceWorker.evaluate, so these
  * observations leak nothing to page-adjacent contexts.
@@ -646,11 +647,9 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     panelPage,
   }) => {
     // Creating the project stops capture, since no recording is active yet, and
-    // capture then restarts by a direct flag write. The registry is empty before
-    // that write, and the watch clears before it seeds, so once a tab is
-    // registered that clear is spent.
+    // capture then restarts by a direct flag write. The plant's ordering
+    // barrier waits the watch's clear for that write out.
     expect((await sendSWMessage(panelPage, { type: 'PROJECT_CREATE', name: 'P' })).ok).toBe(true);
-    await waitForRegistry(serviceWorker, (r) => r.size === 0);
     await writeRecordingFlag(serviceWorker, true);
     const seedCoveredIds = await seedCoveredOnceRegistered(serviceWorker);
     await plantSentinels(serviceWorker, seedCoveredIds);
