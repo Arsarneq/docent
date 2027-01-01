@@ -12,11 +12,11 @@
  * (stated at each sentinel constant). The route that does leave an
  * append/stream pair, the subframe navigate-away drop, is pinned that way
  * instead (recorder-coverage.spec.js). The set's behaviours do reach the
- * stream, and the handle is what plants and wipes the membership they turn
- * on. Each case that observes those structures reaches them through the
- * introspection handle the worker exposes on its own globalThis (extension
- * runtime ERT-5), and the group such a case belongs to is the handle verb its
- * observation rests on — reading, planting, wiping, or stopping. The handle's
+ * stream, and the handle is what plants the membership they turn on. Each
+ * case that observes those structures reaches them through the introspection
+ * handle the worker exposes on its own globalThis (extension runtime ERT-5),
+ * and the group such a case belongs to is the handle verb its observation
+ * rests on — reading, planting, wiping, or stopping. The handle's
  * reachability is stated with the surface it belongs to (extension runtime
  * ERT-5); here it means Playwright's serviceWorker.evaluate, so these
  * observations leak nothing to page-adjacent contexts.
@@ -275,20 +275,39 @@ async function seedCoveredTabIds(serviceWorker, registry) {
   return [...registry.keys()].filter((t) => !nonSeed.has(t));
 }
 
+// The key the ordering barrier writes: the spec's own, under the `__` prefix
+// (e2e.md §Adding a test).
+const BARRIER_KEY = '__plantBarrier';
+
 /**
- * The dead-tab key only stands for a departed tab while no live tab owns it.
- * Assert it rather than trusting the constant: on a seed-covered host a
- * collision puts the key back after the clear — the seed restores it on the
- * start routes, and on the stop routes a write still in flight can (what a
- * late write costs is stated at the worker's registerFrame) — and the checks
- * below would hang or fail without naming the collision. The
- * assertion covers every live tab regardless, since owning the id is what
- * disqualifies a tab either way. Callers holding a live-tab list already pass
- * it; callers planting the id on its own read one here.
+ * Wait until the worker has dispatched the change event of every storage write
+ * made before this call. storage.onChanged dispatches in write order, and the
+ * worker's recording-flag watch, registered when the worker started, clears the
+ * registry synchronously as it is dispatched. So once the barrier's own write is
+ * seen, no clear of an earlier flag write is still on its way to take what is
+ * planted next. The seed that follows a watch's clear can still land; it only
+ * adds frames the browser reports.
  */
-async function expectDeadTabIdUnowned(serviceWorker, liveIds) {
-  const ids = liveIds ?? Object.values(await liveTabsBySeedTarget(serviceWorker)).flat();
-  expect(ids, 'the dead-tab sentinel must not collide with a live tab').not.toContain(DEAD_TAB_ID);
+async function awaitEarlierStorageEvents(serviceWorker) {
+  const token = `${Date.now()}-${Math.random()}`;
+  await serviceWorker.evaluate(
+    ([key, expected]) => {
+      const seen = (changes, area) => {
+        if (area !== 'local' || changes[key]?.newValue !== expected) return;
+        chrome.storage.onChanged.removeListener(seen);
+        globalThis.__plantBarrierSeen = expected;
+      };
+      chrome.storage.onChanged.addListener(seen);
+      return chrome.storage.local.set({ [key]: expected });
+    },
+    [BARRIER_KEY, token],
+  );
+  await waitForState(
+    () => serviceWorker.evaluate(() => globalThis.__plantBarrierSeen ?? null),
+    (value) => value === token,
+    'storage ordering barrier',
+  );
+  await serviceWorker.evaluate((key) => chrome.storage.local.remove(key), BARRIER_KEY);
 }
 
 /**
@@ -303,9 +322,13 @@ async function expectDeadTabIdUnowned(serviceWorker, liveIds) {
  * discriminating on some other property of a live tab is outside what these
  * sentinels see. The read-back is what keeps a plant that landed nowhere — an
  * id `registerFrame` drops for being null — from making a later check pass
- * vacuously, and the read holds the key type (stated at readRegistry).
+ * vacuously, and the read holds the key type (stated at readRegistry). The
+ * plant stands behind the ordering barrier, so what a clear case then finds
+ * gone was taken by a clear made after the plant, not by a late one of its
+ * setup.
  */
 async function plantSentinels(serviceWorker, seedCoveredIds) {
+  await awaitEarlierStorageEvents(serviceWorker);
   const { inSeed, offSeed: offSeedTabIds } = await liveTabsBySeedTarget(serviceWorker);
   // The caller derives its list from registry keys, so hold it against the
   // live query: a key whose tab has departed would otherwise take an in-seed
@@ -324,9 +347,17 @@ async function plantSentinels(serviceWorker, seedCoveredIds) {
     offSeedTabIds.length,
     'a live tab outside the seed target set is required to plant the off-seed sentinel',
   ).toBeGreaterThan(0);
-  // The two halves above are every live tab, so the collision guard reads the
-  // same snapshot the guards above did.
-  await expectDeadTabIdUnowned(serviceWorker, [...inSeed, ...offSeedTabIds]);
+  // The dead-tab key only stands for a departed tab while no live tab owns it.
+  // Assert it rather than trusting the constant: on a seed-covered host a
+  // collision puts the key back after the clear — the seed restores it on the
+  // start routes, and on the stop routes a write still in flight can (what a
+  // late write costs is stated at the worker's registerFrame) — and the checks
+  // would hang or fail without naming the collision. The two halves above are
+  // every live tab, so this reads the same snapshot the guards above did.
+  expect(
+    [...inSeed, ...offSeedTabIds],
+    'the dead-tab sentinel must not collide with a live tab',
+  ).not.toContain(DEAD_TAB_ID);
   const orphanHosts = [...seedCoveredIds, ...offSeedTabIds];
   for (const t of orphanHosts) await plantFrame(serviceWorker, t, ORPHAN_FRAME_ID);
   await plantFrame(serviceWorker, DEAD_TAB_ID, 0);
@@ -417,8 +448,8 @@ async function seedCoveredOnceRegistered(serviceWorker) {
  * click produced — the signal the close-proxy timing window keys on, waited on
  * rather than bet on with a clock. The planted-membership cases use this for
  * every click a close follows, so their setups are the same by construction
- * and not merely by comment; the wiped-set case's legs key on the close window
- * itself instead.
+ * and not merely by comment. The case that stops the worker clicks without it,
+ * and keys on the close window itself instead.
  */
 async function clickAwaitingRecentAction(serviceWorker, page, selector) {
   const before = Date.now();
@@ -546,12 +577,9 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
 
     // Stop by a DIRECT flag write, not the panel route: a direct write leaves
     // the watch's clear as the stop's sole clear (stated at the worker's
-    // recording-flag watch), where a panel stop also runs the chokepoint clear
-    // synchronously and the wait below is satisfiable by that one alone. Driven
-    // this way an empty registry IS the watch's clear observed, so the
-    // sentinels planted after it can only be destroyed by the start under test.
+    // recording-flag watch), and the plant's ordering barrier waits that clear
+    // out, so the sentinels can only be destroyed by the start under test.
     await writeRecordingFlag(serviceWorker, false);
-    await waitForRegistry(serviceWorker, (r) => r.size === 0);
     await plantSentinels(serviceWorker, seedCoveredIds);
 
     // Record-start again (the message route runs its own clear-and-seed and the
@@ -581,8 +609,8 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     // The fixture starts capture by a direct flag write. PROJECT_CREATE stops
     // it, since no recording is active yet, and RECORDING_CREATE starts it into
     // the new recording, so the watch runs in this setup too. The wait for a
-    // registered tab does not show that the watch's clear is spent, and a late
-    // one would take the sentinels too.
+    // registered tab does not show that the watch's clear is spent; the plant's
+    // ordering barrier does.
     expect((await sendSWMessage(panelPage, { type: 'PROJECT_CREATE', name: 'P' })).ok).toBe(true);
     expect(
       (
@@ -619,11 +647,9 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     panelPage,
   }) => {
     // Creating the project stops capture, since no recording is active yet, and
-    // capture then restarts by a direct flag write. The registry is empty before
-    // that write, and the watch clears before it seeds, so once a tab is
-    // registered that clear is spent.
+    // capture then restarts by a direct flag write. The plant's ordering
+    // barrier waits the watch's clear for that write out.
     expect((await sendSWMessage(panelPage, { type: 'PROJECT_CREATE', name: 'P' })).ok).toBe(true);
-    await waitForRegistry(serviceWorker, (r) => r.size === 0);
     await writeRecordingFlag(serviceWorker, true);
     const seedCoveredIds = await seedCoveredOnceRegistered(serviceWorker);
     await plantSentinels(serviceWorker, seedCoveredIds);
@@ -691,30 +717,13 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     panelPage,
   }) => {
     // Stop once by a DIRECT flag write, which leaves the watch's clear as the
-    // stop's sole clear (stated at the worker's recording-flag watch) — and
-    // plant an ordering probe BEFORE the write, so that clear is the only
-    // thing that can consume it. One flag transition fires the watch exactly
-    // once, so the probe's disappearance IS that clear, and once it is
-    // observed the first stop has no clear left in flight. That is what makes
-    // the pin below unconditional: the sentinels planted after it can be
-    // destroyed only by the second stop's own clear. The plant here precedes
-    // the flag write, so this clear can be observed.
+    // stop's sole clear (stated at the worker's recording-flag watch), and
+    // plant between the two stops, so the second stop meets a registry that is
+    // not already empty. The plant's ordering barrier waits the first stop's
+    // clear out, so the sentinels can be destroyed only by the second stop's
+    // own clear.
     const seedCoveredIds = await seedCoveredOnceRegistered(serviceWorker);
-    // Same collision guard plantSentinels applies below, hoisted ahead of the
-    // probe plant: no seed runs on this route, but a live tab owning this id
-    // would still get the key back after the clear — a write from the setup's
-    // injection can land late (stated at the worker's registerFrame) — and the
-    // wait below would hang instead of failing with a reason.
-    await expectDeadTabIdUnowned(serviceWorker);
-    await plantFrame(serviceWorker, DEAD_TAB_ID, 0);
-    // The read-back the plant discipline states: the wait below is satisfied by
-    // absence, so a probe that landed nowhere would pass it vacuously.
-    expect([...(await readRegistry(serviceWorker)).keys()]).toContain(DEAD_TAB_ID);
     await writeRecordingFlag(serviceWorker, false);
-    await waitForRegistry(serviceWorker, (r) => !r.has(DEAD_TAB_ID));
-
-    // Plant BETWEEN the two stops, so the second stop meets a registry that is
-    // not already empty.
     await plantSentinels(serviceWorker, seedCoveredIds);
 
     // Stop again: the flag already holds the value this route writes, so the
@@ -749,10 +758,9 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     // off-seed page, because it opens no panel page to host that sentinel.
     const seedCoveredIds = await seedCoveredOnceRegistered(serviceWorker);
 
-    // Stop by a direct flag write and let the watch finish processing it, then
-    // plant the sentinels.
+    // Stop by a direct flag write, then plant the sentinels; the plant's
+    // ordering barrier waits the watch's clear out.
     await writeRecordingFlag(serviceWorker, false);
-    await waitForRegistry(serviceWorker, (r) => r.size === 0);
     await plantSentinels(serviceWorker, seedCoveredIds);
 
     // Restart by a direct flag write: the watch's clear-and-seed must end with
