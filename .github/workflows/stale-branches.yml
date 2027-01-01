@@ -1,9 +1,8 @@
-# Daily look for the branches GitHub leaves standing: it deletes a branch when
-# its pull request merges, and keeps one whose pull request closed without a
+# Daily clearing of the branches GitHub leaves standing. GitHub deletes a branch
+# when its pull request merges, and keeps one whose pull request closed without a
 # merge or that never had one. scripts/delete-stale-branches.js states which of
-# them are stale; the guide is docs/guides/ci.md, "Daily stale-branch cleanup".
-# The scheduled run lists them. A manual run deletes them when its input is
-# ticked.
+# them are stale; which run deletes them is in the guide, docs/guides/ci.md,
+# "Daily stale-branch cleanup".
 name: Stale branches
 
 on:
@@ -31,9 +30,9 @@ jobs:
       contents: write # deletes a branch
       pull-requests: read # the open pull requests, whose branches stay
     # A ceiling, not a budget: one checkout, one Node setup, and a few requests
-    # per branch. A listing of 13 branches took four seconds from a developer
-    # host, and the bound sits far above that. The script's step carries its own
-    # bound below this one.
+    # per branch. The runs on `main` that found nothing to delete have taken under
+    # a quarter of a minute each, and the bound sits far above that. The script's
+    # step carries its own bound below this one.
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -52,5 +51,5 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
-          DELETE: ${{ inputs.delete == true && '--delete' || '' }}
+          DELETE: ${{ (github.event_name == 'schedule' || inputs.delete == true) && '--delete' || '' }}
         run: node scripts/delete-stale-branches.js ${DELETE:+"$DELETE"}

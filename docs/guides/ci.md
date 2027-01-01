@@ -37,7 +37,7 @@ This table lists every tracked workflow file directly under [`.github/workflows/
 | [`mutation.yml`](../../.github/workflows/mutation.yml)                             | Weekly (Mondays); manual dispatch                                            | Mutation testing across the JavaScript packages and the desktop Rust crate ([below](#weekly-mutation-run)).                                        |
 | [`docs-disposition-audit.yml`](../../.github/workflows/docs-disposition-audit.yml) | Weekly (Tuesdays); manual dispatch                                           | Aggregate audit of merged-PR "unaffected" judgments. Non-gating ([below](#weekly-docs-disposition-audit)).                                         |
 | [`pin-history.yml`](../../.github/workflows/pin-history.yml)                       | Weekly (Wednesdays); manual dispatch                                         | Every SHA-pinned action sits on its upstream's default-branch history. Non-gating ([below](#weekly-pin-history-probe)).                            |
-| [`stale-branches.yml`](../../.github/workflows/stale-branches.yml)                 | Daily; manual dispatch                                                       | Lists the branches a coding agent or Dependabot left behind; deletes them on request. Non-gating ([below](#daily-stale-branch-cleanup)).           |
+| [`stale-branches.yml`](../../.github/workflows/stale-branches.yml)                 | Daily; manual dispatch                                                       | Deletes the branches a coding agent or Dependabot left behind. Non-gating ([below](#daily-stale-branch-cleanup)).                                  |
 | [`publish.yml`](../../.github/workflows/publish.yml)                               | Release published; manual dispatch (always a dry-run)                        | The extension release pipeline, governed by [PUBLISHING](../../.github/PUBLISHING.md).                                                             |
 | [`publish-desktop.yml`](../../.github/workflows/publish-desktop.yml)               | Release published; manual dispatch (always a dry-run)                        | The desktop release pipeline, governed by [PUBLISHING](../../.github/PUBLISHING.md).                                                               |
 | [`next-release-version.yml`](../../.github/workflows/next-release-version.yml)     | Manual dispatch                                                              | Advisory and read-only: suggests the next release tag per platform. Governed by [PUBLISHING](../../.github/PUBLISHING.md).                         |
@@ -282,7 +282,7 @@ The probe depends on an outside service (its availability and its limits), so it
 - no open pull request has it as its head or its base;
 - nothing has been pushed to it for 14 days, and its tip is the commit GitHub's activity log names as the last one pushed.
 
-The scheduled run only lists the stale branches, each with its last commit. A manual run does the same, unless its `delete` input is ticked: then it deletes them. A deleted branch can be made again from its commit for as long as GitHub keeps it.
+The scheduled run deletes the stale branches, and its log names each with its last commit. A manual run only lists them, unless its `delete` input is ticked: then it deletes them too. To keep a branch that has no pull request, open a draft one from it. A deleted branch can be made again from its commit for as long as GitHub keeps it.
 
 What a red run deleted depends on why it is red. Its log names each deletion it saw through:
 
