@@ -113,7 +113,8 @@ npm run dev:extension
 Prerequisites beyond Node.js:
 
 - Windows 10 or later
-- the [Rust toolchain](https://rustup.rs/) (stable)
+- [rustup](https://rustup.rs/), which installs the Rust version
+  [`rust-toolchain.toml`](../rust-toolchain.toml) names
 - the Tauri CLI (`cargo install tauri-cli`, which provides `cargo tauri`)
 
 ```bash
@@ -315,21 +316,22 @@ that decide it:
 
 | Class              | Decided from                         | Admission test                                                                                                                                                                                                                                      |
 | ------------------ | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Dependency-only    | The diff alone                       | Every changed file passes one of the four file tests below                                                                                                                                                                                          |
+| Dependency-only    | The diff alone                       | Every changed file passes one of the file tests below                                                                                                                                                                                               |
 | Release automation | The diff together with a head branch | The PR is on the release pipeline's automation branch, and every changed file belongs to the release-output surface enumerated in [`scripts/check-no-release-outputs.js`](../scripts/check-no-release-outputs.js), which is that surface's one home |
 
 The checks derive the head branch from the pull request's own head branch and
 head repository: under a GitHub Actions run, a branch opened on this repository
 and nothing otherwise; run by hand, the branch you supply.
 
-The four file tests of the dependency-only class:
+The file tests of the dependency-only class:
 
-| Changed file    | Passes when                                                                                                                                                     |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A lockfile      | Always                                                                                                                                                          |
-| `package.json`  | Its parsed sides differ at most in the dependency-resolution fields: `dependencies`, `devDependencies`, `peerDependencies`, `optionalDependencies`, `overrides` |
-| `Cargo.toml`    | Its changed lines all sit inside the dependency sections Cargo defines for them, the per-crate table form included                                              |
-| A workflow file | Its change is a same-action pin bump                                                                                                                            |
+| Changed file                      | Passes when                                                                                                                                                     |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A lockfile                        | Always                                                                                                                                                          |
+| `package.json`                    | Its parsed sides differ at most in the dependency-resolution fields: `dependencies`, `devDependencies`, `peerDependencies`, `optionalDependencies`, `overrides` |
+| `Cargo.toml`                      | Its changed lines all sit inside the dependency sections Cargo defines for them, the per-crate table form included                                              |
+| A workflow file                   | Its change is a same-action pin bump                                                                                                                            |
+| `rust-toolchain.toml` at the root | Its only change is the `channel` line, from one `x.y.z` version to another                                                                                      |
 
 The `package.json` comparison is structural, so nested `overrides` entries
 qualify and formatting-only differences count as no change, while `scripts`,

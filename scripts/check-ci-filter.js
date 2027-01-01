@@ -109,6 +109,11 @@
  *      because a script a job reaches through a form the command model does
  *      not read is outside that closure; such a job takes its gate in
  *      `REQUIRED_JOB_FLAGS` (invariant 3), as reference-server-tests does.
+ *  13. `rust-toolchain.toml`, the root file that names the Rust version, is
+ *      an entry of the `desktop` flag. The jobs that compile the desktop app
+ *      gate on that flag, so without the entry a pull request that only
+ *      raises the version would skip them and merge without a build under
+ *      the new version.
  *
  * The command model — how a `run:` string, and each package.json script an
  * `npm run` reaches, is read into entry files. The command is split into
@@ -166,6 +171,7 @@ import yaml from 'js-yaml';
 // imports load the markdown parser it reads tables with (unified,
 // remark-parse, unist-util-visit), so this command line inherits that parser.
 import { selfPath, trackedFilesUnder } from './check-test-inventory.js';
+import { RUST_VERSION_FILE } from './governance-data.js';
 
 const SELF_PATH = selfPath(import.meta.filename);
 
@@ -180,6 +186,7 @@ const UNIT_JOB = 'unit-tests';
 const BUILD_SCRIPTS_FLAG = 'buildScripts';
 const CI_CORE_FLAG = 'ciCore';
 const SUITE_HELD_FLAG = 'suiteHeld';
+const DESKTOP_FLAG = 'desktop';
 // The workflow's own filter anchor, named once: the job that runs the filter,
 // and the `uses:` substring its step is located by. Exported because the doc
 // closure check reaches the same step to read the same map.
@@ -832,6 +839,14 @@ function evaluateContract({
     if (own.size === 0 || jobFlags(job).has(BUILD_SCRIPTS_FLAG)) continue;
     problems.push(`heavy job \`${id}\` runs ${[...own].sort().join(', ')} but does not gate on the \`${BUILD_SCRIPTS_FLAG}\` flag`); // prettier-ignore
   }
+
+  // Invariant 13: the Rust version file is an entry of the desktop flag, so a
+  // pull request that only raises the version runs the jobs that compile the
+  // desktop app.
+  if (!globs(DESKTOP_FLAG).includes(RUST_VERSION_FILE))
+    problems.push(
+      `${DESKTOP_FLAG} must include \`${RUST_VERSION_FILE}\` (a new Rust version must run the jobs that compile the desktop app)`,
+    );
 
   return problems;
 }
