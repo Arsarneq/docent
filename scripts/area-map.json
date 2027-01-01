@@ -657,13 +657,15 @@
     },
     {
       "path": "scripts/check-test-inventory.js",
-      "reason": "The test-inventory check and the shared readers of docs and sources that other checks use. It holds the registered suite inventories, the coverage lists and the mutation kill sets and mutate scope, so the suite, coverage and mutation docs govern it. The surface checks verify their clauses through its readers, so the clause docs do too; the desktop suite doc is coupled a second time, because the check of its serviced-command list runs on the list reader here (DSH-1). The docs-governance guide states what declares a test case, which the clause-registry check reads through it. A clause citation into this file that names a doc not listed here is a recorded exception at the clause-governance check.",
+      "reason": "The test-inventory check and the shared readers of docs and sources that other checks use. It holds the registered suite inventories, the coverage lists and the mutation kill sets and mutate scope, so the suite, coverage and mutation docs and the test index govern it. The surface checks verify their clauses through its readers, so the clause docs do too; the desktop suite doc is coupled a second time, because the check of its serviced-command list runs on the list reader here (DSH-1). The docs-governance guide states what declares a test case, which the clause-registry check reads through it. A clause citation into this file that names a doc not listed here is a recorded exception at the clause-governance check.",
       "governed-by": [
         "area:ci/release",
         "area:ci/docs-governance",
         "docs/test/strategy/coverage.md",
         "docs/test/strategy/mutation.md",
+        "docs/test/README.md",
         "docs/test/e2e.md",
+        "docs/test/e2e/desktop.md",
         "docs/test/desktop-rust.md",
         "docs/test/integration/desktop.md",
         "docs/test/unit.md",

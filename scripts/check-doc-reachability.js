@@ -26,14 +26,11 @@
  */
 
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { selfPath, trackedFilesUnder } from './check-test-inventory.js';
+import { linkTarget, selfPath, trackedFilesUnder } from './check-test-inventory.js';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import { visit } from 'unist-util-visit';
-
-const posix = path.posix;
 
 const SELF_PATH = selfPath(import.meta.filename);
 
@@ -60,12 +57,8 @@ export const ALLOWLIST = [
  * @returns {string | null}
  */
 export function resolveTarget(fromFile, url) {
-  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null; // external scheme (http:, mailto:, …)
-  if (url.startsWith('#')) return null; // same-page anchor
-  const clean = url.split('#')[0].split('?')[0];
-  if (!clean) return null;
-  const resolved = posix.normalize(posix.join(posix.dirname(fromFile), clean));
-  return resolved.endsWith('.md') ? resolved : null;
+  const resolved = linkTarget(fromFile, url);
+  return resolved?.endsWith('.md') ? resolved : null;
 }
 
 /**
