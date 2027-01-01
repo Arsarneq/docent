@@ -127,7 +127,7 @@
       "doc": "docs/architecture/system/capture-principles.md",
       "clause": "CP-15",
       "tag": "judgment-only",
-      "justification": "Judgment at review: the admission test turns on whether the surface description would mislead a reader, which no check computes; ECP-12 and DCP-13 take the same review."
+      "justification": "Judgment at review: the admission test turns on whether the surface description would mislead a reader, which no check computes; ECP-12 and DCP-13 take the same review. So does whether what a document calls a departure is a known break of a rule and no limit the rules accept."
     },
     {
       "doc": "docs/architecture/system/capture-principles.md",

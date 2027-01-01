@@ -276,7 +276,10 @@ belongs on a platform's exception list only when the surface description alone
 would mislead — the closed positive enumeration otherwise answers whether an
 interaction is captured. Each platform's exception list is complete against
 this test: an interaction the test admits that the list omits is a
-documentation defect.
+documentation defect. What a platform's capture document or the session format
+calls a **departure**, on such a list or elsewhere, is a known break of a rule
+of this document or of the platform's: a defect to remove, not a limit the rules
+accept.
 
 **CP-16.** Scroll gestures are debounced (300 ms) and coalesced into one
 `scroll` action per settled sequence; a sequence whose net displacement stays

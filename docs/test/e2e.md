@@ -97,7 +97,7 @@ The guard does not see a process whose parent has already exited, a server relea
 
 ### Settle waits
 
-Not all captures are synchronous with the input. Contenteditable typing commits when the typing ends, scrolls on a settle timer, and browser-chrome proxies arrive through service-worker listeners. So tests assert only once the stream is quiescent: `waitForActionsToSettle(serviceWorker, page)` polls the `pendingActions` length (400 ms period by default) until it stops changing between polls. There is no fixed side-effect delay to wait out: the wait ends when the stream does.
+Not all captures are synchronous with the input. Contenteditable typing commits when the typing ends, scrolls on a settle timer, and the tab and navigation proxies arrive through service-worker listeners. So tests assert only once the stream is quiescent: `waitForActionsToSettle(serviceWorker, page)` polls the `pendingActions` length (400 ms period by default) until it stops changing between polls. There is no fixed side-effect delay to wait out: the wait ends when the stream does.
 
 ### Fixtures and coverage collection
 

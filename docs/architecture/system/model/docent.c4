@@ -50,7 +50,7 @@ model {
     rec -> cs 'writes the time of the last user action'
     sp -> sw 'panel protocol requests, and its view on the docent-panel port'
     sw -> sp 'answers, SYNC_CYCLE_ENDED'
-    sw -> cs 'writes the model, the capture flag, the captured actions and the sync state, among its keys'
+    sw -> cs 'writes the model, the capture flag, the captured actions, the sync state and other keys'
     cs -> sw 'reads, watched keys'
     sp -> cs 'writes settings'
     cs -> sp 'reads, watched keys'

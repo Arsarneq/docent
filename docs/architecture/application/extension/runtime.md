@@ -18,7 +18,7 @@ The extension is three runtime surfaces:
 
 | Surface        | Entry                                         | Runs                                                                                                                                                |
 | -------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Service worker | `background/service-worker.js`                | Event-driven, suspended when idle. Hosts the message dispatcher, the browser-chrome proxies, injection, and the background Auto-Sync host.          |
+| Service worker | `background/service-worker.js`                | Event-driven, suspended when idle. Hosts the message dispatcher, the tab and navigation proxies, injection, and the background Auto-Sync host.      |
 | Recorder       | `content/recorder.js`                         | In the content-script isolated world of recorded frames; presence and the idle surface are governed by [ECP-2](capture-principles.md#architecture). |
 | Side panel     | `sidepanel/index.html` + `sidepanel/panel.js` | The UI. Talks to the worker through the platform adapter (`sidepanel/adapter-chrome.js`): request/response messages plus watched storage keys.      |
 
