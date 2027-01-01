@@ -6056,11 +6056,10 @@ describe('the table of suites — each registered page, with its folders', () =>
     const url = 'https://example.com/pkg/b/tests/';
     const bad = row('[B](sub/b.md)', `[\`pkg/b/tests/\`](${url})`);
     const { suiteIndex } = audit(page(table([A, bad])));
-    assert.ok(
-      suiteIndex.some((v) => v.includes(url)),
-      JSON.stringify(suiteIndex),
-    );
-    assert.ok(!suiteIndex.some((v) => v.includes('null')), JSON.stringify(suiteIndex));
+    assert.deepEqual(suiteIndex, [
+      `docs/test/README.md: the row of docs/test/sub/b.md shows \`pkg/b/tests/\` and links \`${url}\``,
+      '`pkg/b/tests` is a folder of docs/test/sub/b.md and is not linked in its row',
+    ]);
   });
 
   it('reds a folder linked twice in one row', () => {
