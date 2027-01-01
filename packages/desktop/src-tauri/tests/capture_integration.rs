@@ -109,7 +109,12 @@ impl ResponsiveWindow {
             let hwnd = crate::expect_hwnd(
                 CreateWindowExW(
                     docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
-                    windows_core::w!("STATIC"),
+                    // Temporary measurement, removed before the pull request.
+                    if std::env::var("TMPALT").is_ok_and(|mode| mode == "hold-edit") {
+                        windows_core::w!("EDIT")
+                    } else {
+                        windows_core::w!("STATIC")
+                    },
                     windows_core::PCWSTR(title_wide.as_ptr()),
                     (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32 | SS_NOTIFY_STYLE,
                     rect.0,
@@ -5628,6 +5633,8 @@ mod alt_graph {
     ///   test puts the layout back until 700 ms after the next test's step.
     /// - `hold-post`: as `hold-make`, and the step only posts the request to
     ///   the window, as the end-to-end suite's input driver does.
+    /// - `hold-edit`: as `hold-make`, with a text field as the test window; only
+    ///   the left Ctrl readings count, not whether the tests pass.
     /// - `hold-activate`: as `hold-make`, and the step only activates the
     ///   layout for the process.
     mod tmp_alt {
