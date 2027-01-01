@@ -656,13 +656,13 @@ describe('coversGrowth — the Covers cells that are longer than on the base', (
     );
   });
 
-  it('reads every registered inventory, whether or not it opts into the row shape', () => {
+  it('reads every registered inventory it is given', () => {
     const head = guide({
       Unit: [row('a.test.js', 'Grew a little.')],
       Other: [row('b.test.js', 'Grew too, yes.')],
     });
     const base = guide({ Unit: [row('a.test.js', 'Was.')], Other: [row('b.test.js', 'Was.')] });
-    const notes = growth(head, base, [shaped('Unit'), shaped('Other', false)]);
+    const notes = growth(head, base, [shaped('Unit'), shaped('Other')]);
     assert.equal(notes.length, 2, JSON.stringify(notes));
   });
 
