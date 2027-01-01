@@ -4,8 +4,9 @@
  * through `main` with fixture reports fed through its audit seam; the list and
  * date rules and the report reader are exercised directly; the audit command is
  * reached only through its spawn seam, so the suite never runs npm. The shipped
- * list is locked to its shape, and the audited npm roots to the tracked lockfiles
- * and to Dependabot's npm entries.
+ * list is locked to its shape, and the audited npm roots to the tracked lockfiles,
+ * to Dependabot's npm entries and to npm's install-script policy. Dependabot's
+ * wait before a version update is held for every entry, npm or not.
  */
 
 import { describe, it } from 'node:test';
@@ -567,6 +568,22 @@ describe('every npm root, each judged on its own', () => {
   });
 });
 
+/** Dependabot's configuration, parsed. */
+const dependabot = () => yaml.load(readFileSync(path.join(REPO, '.github/dependabot.yml'), 'utf8'));
+
+describe('the wait before a version update', () => {
+  it('is seven days in every Dependabot entry, with no dependency left out', () => {
+    const { updates } = dependabot();
+    assert.ok(updates.length > 0);
+    for (const u of updates)
+      assert.deepEqual(
+        u.cooldown,
+        { 'default-days': 7 },
+        `${u['package-ecosystem']} ${u.directory}`,
+      );
+  });
+});
+
 describe('the audited npm roots', () => {
   // A GIT_ variable inherited from a hook (GIT_INDEX_FILE, say) would point the
   // listing at another index, so the child runs without them.
@@ -587,11 +604,28 @@ describe('the audited npm roots', () => {
   });
 
   it('each takes a Dependabot npm entry, and Dependabot names no other npm directory', () => {
-    const config = yaml.load(readFileSync(path.join(REPO, '.github/dependabot.yml'), 'utf8'));
-    const npmDirs = config.updates
-      .filter((u) => u['package-ecosystem'] === 'npm')
+    const npmDirs = dependabot()
+      .updates.filter((u) => u['package-ecosystem'] === 'npm')
       .map((u) => (u.directory === '/' ? '.' : u.directory.replace(/^\//, '')))
       .sort();
     assert.deepEqual(npmDirs, [...INSTALL_ROOTS].sort());
   });
+
+  for (const root of INSTALL_ROOTS) {
+    const read = (file) => readFileSync(path.join(REPO, root, file), 'utf8');
+
+    it(`${root}: npm stops at an install script nobody has answered for`, () => {
+      assert.match(read('.npmrc'), /^strict-allow-scripts=true$/m);
+    });
+
+    it(`${root}: allowScripts answers, by name, for exactly the locked packages with an install script`, () => {
+      // The lockfile lists every platform's packages, so this also holds the
+      // ones npm skips on the machine CI runs on.
+      const locked = Object.entries(JSON.parse(read('package-lock.json')).packages)
+        .filter(([, entry]) => entry.hasInstallScript)
+        .map(([dir]) => dir.split('node_modules/').at(-1));
+      const answered = Object.keys(JSON.parse(read('package.json')).allowScripts ?? {});
+      assert.deepEqual(answered.sort(), [...new Set(locked)].sort());
+    });
+  }
 });

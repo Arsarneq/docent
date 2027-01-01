@@ -47,8 +47,10 @@ function build() {
   const views = viewIds(sources.map((s) => s.text).join('\n'));
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });
+  // --ignore-scripts: no package the tool brings runs an install script.
+  const npx = ['--yes', '--ignore-scripts', TOOL];
   // --seq draws a dynamic view as lanes; --flat writes every picture into one folder.
-  execFileSync('npx', ['--yes', TOOL, 'export', 'png', '--seq', '--flat', '-o', OUT, MODEL_DIR], {
+  execFileSync('npx', [...npx, 'export', 'png', '--seq', '--flat', '-o', OUT, MODEL_DIR], {
     stdio: 'inherit',
     shell: process.platform === 'win32',
   });

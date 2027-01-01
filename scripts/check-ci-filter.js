@@ -6,7 +6,8 @@
  * actually observe it:
  *
  *   - ciCore       — inputs every job's build/run depends on (this workflow,
- *                    the composite actions, the root npm manifests).
+ *                    the composite actions, the root npm manifests
+ *                    and settings).
  *   - buildScripts — the scripts a NON-unit test job actually executes, plus
  *                    their scripts/-local import/spawn closure. This is the
  *                    only script set the heavy Windows/Playwright/corpus jobs
@@ -23,7 +24,7 @@
  *      transitive scripts/-local closure of the scripts the heavy jobs run.
  *   2. No heavy job gates on the broad `ci` bucket (scripts/**), and ciCore
  *      carries exactly test.yml, the composite actions, and the root npm
- *      manifests.
+ *      manifests and settings.
  *   3. Each job gates on the flags it must because it exercises an input the
  *      buildScripts closure can't model: `schema` on desktop-rust-tests and
  *      desktop-corpus-diff (they validate the desktop corpus against the schema
@@ -189,6 +190,7 @@ const CI_CORE_GLOBS = [
   '.github/actions/**',
   'package.json',
   'package-lock.json',
+  '.npmrc',
 ];
 // Flags a job MUST gate on because it exercises inputs the buildScripts closure
 // cannot model — a `schema` validation, or a source-read coupling. Pins the
@@ -236,7 +238,7 @@ const REQUIRED_JOB_FLAGS = {
 const SUITE_HELD_HOLDINGS = {
   '.github/PUBLISHING.md': "the release-output suite's automation-branch tokens",
   '.github/dependabot.yml':
-    "the npm-advisories suite's hold of its npm directories to the install roots",
+    "the npm-advisories suite's hold of its npm directories to the install roots and of each entry's wait",
   '.github/workflows/docs-disposition-audit.yml':
     "the disposition suite's schedule welds — the cron field, its comment, and the guide's row and section",
   '.github/workflows/mutation.yml':
