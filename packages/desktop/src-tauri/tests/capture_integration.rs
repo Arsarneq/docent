@@ -109,12 +109,7 @@ impl ResponsiveWindow {
             let hwnd = crate::expect_hwnd(
                 CreateWindowExW(
                     docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
-                    // Temporary measurement, removed before the pull request.
-                    if std::env::var("TMPALT").is_ok_and(|mode| mode == "hold-edit") {
-                        windows_core::w!("EDIT")
-                    } else {
-                        windows_core::w!("STATIC")
-                    },
+                    windows_core::w!("STATIC"),
                     windows_core::PCWSTR(title_wide.as_ptr()),
                     (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32 | SS_NOTIFY_STYLE,
                     rect.0,
@@ -5333,24 +5328,18 @@ mod alt_graph {
                 loaded.truncate(n.max(0) as usize);
                 let hkl = LoadKeyboardLayoutW(
                     windows_core::PCWSTR(wide.as_ptr()),
-                    if tmp_alt::activates() {
-                        KLF_ACTIVATE | KLF_SETFORPROCESS
-                    } else {
-                        0
-                    },
+                    KLF_ACTIVATE | KLF_SETFORPROCESS,
                 );
                 assert!(!hkl.0.is_null(), "layout {id} must load");
                 assert_eq!(hkl.0 as usize & 0xFFFF, language, "layout {id}");
                 // The window's own thread is asked too: with per-window input
                 // languages the process-wide activation can leave it alone.
-                if tmp_alt::posts() {
-                    let _ = PostMessageW(
-                        Some(window.hwnd()),
-                        WM_INPUTLANGCHANGEREQUEST,
-                        WPARAM(0),
-                        LPARAM(hkl.0 as isize),
-                    );
-                }
+                let _ = PostMessageW(
+                    Some(window.hwnd()),
+                    WM_INPUTLANGCHANGEREQUEST,
+                    WPARAM(0),
+                    LPARAM(hkl.0 as isize),
+                );
                 let start = Instant::now();
                 while GetKeyboardLayout(window.thread_id) != hkl
                     && start.elapsed() < Duration::from_secs(2)
@@ -5444,14 +5433,11 @@ mod alt_graph {
 
         let window = ResponsiveWindow::new(title);
         assert_took_foreground(window.hwnd());
-        tmp_alt::before_make();
         let layout = ActiveLayout::make(id, language, &window);
-        tmp_alt::after_make(title, id == DANISH.0);
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         drive(&mut enigo, &window, &|| wait_until_written(&capture));
         thread::sleep(Duration::from_millis(500));
 
-        tmp_alt::before_drop();
         drop(layout);
         drop(window);
         let events = stop_capture_bounded(capture, &rx);
@@ -5547,9 +5533,6 @@ mod alt_graph {
         for step in steps {
             match *step {
                 Step::Down(key) => {
-                    if key == RMenu {
-                        tmp_alt::right_alt_goes_down(down.contains(&LControl));
-                    }
                     enigo.key(key, Direction::Press).unwrap();
                     down.push(key);
                 }
@@ -5564,9 +5547,6 @@ mod alt_graph {
                 Step::ReadLeftCtrl => reads.push(left_ctrl_down()),
             }
             thread::sleep(Duration::from_millis(60));
-            if matches!(step, Step::Down(key) if *key == RMenu) {
-                println!("TMPALT left Ctrl down 60 ms later: {}", left_ctrl_down());
-            }
             if matches!(step, Step::E | Step::Click) {
                 settled();
             }
@@ -5619,201 +5599,6 @@ mod alt_graph {
 
     use enigo::Key::{LControl, LMenu, RMenu};
     use Step::{Click, Down, ReadLeftCtrl, Up, E};
-
-    /// Temporary measurement, removed before the pull request. `TMPALT` says
-    /// what is measured in [`capture_with_layout`]:
-    ///
-    /// - `plain`: nothing is changed; the times of the right Alt presses are
-    ///   printed.
-    /// - `look`: after the layout step, how long until the right Alt is AltGr
-    ///   (on US: until it is not).
-    /// - `hold-make`: ctfmon.exe is suspended through the layout step and for
-    ///   700 ms after it.
-    /// - `hold-drop`: as `hold-make`, and it is suspended too from before a
-    ///   test puts the layout back until 700 ms after the next test's step.
-    /// - `hold-post`: as `hold-make`, and the step only posts the request to
-    ///   the window, as the end-to-end suite's input driver does.
-    /// - `hold-edit`: as `hold-make`, with a text field as the test window; only
-    ///   the left Ctrl readings count, not whether the tests pass.
-    /// - `hold-activate`: as `hold-make`, and the step only activates the
-    ///   layout for the process.
-    mod tmp_alt {
-        use super::*;
-        use docent_desktop_lib::capture::win32_bindings::{
-            CallNextHookEx, SendInput, SetWindowsHookExW, UnhookWindowsHookEx, INPUT, INPUT_0,
-            INPUT_KEYBOARD, KBDLLHOOKSTRUCT, KEYBDINPUT, KEYEVENTF_KEYUP, LRESULT, WH_KEYBOARD_LL,
-        };
-        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
-        use std::sync::Mutex;
-
-        static MADE: Mutex<Option<Instant>> = Mutex::new(None);
-        /// What the look's hook was handed: 1 a left Ctrl down, 2 a right Alt
-        /// down, 4 a right Alt up.
-        static SEEN: AtomicU32 = AtomicU32::new(0);
-
-        fn mode() -> String {
-            std::env::var("TMPALT").unwrap_or_default()
-        }
-
-        pub(super) fn activates() -> bool {
-            mode() != "hold-post"
-        }
-
-        pub(super) fn posts() -> bool {
-            mode() != "hold-activate"
-        }
-
-        /// Suspends or resumes every ctfmon.exe, and says what came of it.
-        fn hold(suspend: bool) {
-            use core::ffi::c_void;
-            windows_core::link!("kernel32.dll" "system" fn OpenProcess(access : u32, inherit : i32, pid : u32) -> *mut c_void);
-            windows_core::link!("kernel32.dll" "system" fn CloseHandle(handle : *mut c_void) -> i32);
-            windows_core::link!("ntdll.dll" "system" fn NtSuspendProcess(handle : *mut c_void) -> i32);
-            windows_core::link!("ntdll.dll" "system" fn NtResumeProcess(handle : *mut c_void) -> i32);
-            static PIDS: Mutex<Option<Vec<u32>>> = Mutex::new(None);
-            let mut pids = PIDS.lock().unwrap();
-            let pids = pids.get_or_insert_with(|| {
-                let out = std::process::Command::new("tasklist")
-                    .args(["/FI", "IMAGENAME eq ctfmon.exe", "/FO", "CSV", "/NH"])
-                    .output()
-                    .unwrap();
-                String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .filter_map(|l| l.split("\",\"").nth(1)?.parse().ok())
-                    .collect()
-            });
-            let mut said = Vec::new();
-            for pid in pids.iter() {
-                // SAFETY: a handle opened for suspend and resume, closed here.
-                said.push(unsafe {
-                    let h = OpenProcess(0x0800, 0, *pid);
-                    if h.is_null() {
-                        -1
-                    } else {
-                        let r = if suspend {
-                            NtSuspendProcess(h)
-                        } else {
-                            NtResumeProcess(h)
-                        };
-                        CloseHandle(h);
-                        r
-                    }
-                });
-            }
-            println!("TMPALT ctfmon {pids:?} suspend={suspend}: {said:?}");
-        }
-
-        /// Whether ctfmon is suspended now.
-        static HELD: Mutex<bool> = Mutex::new(false);
-
-        fn held(want: bool) {
-            let mut held = HELD.lock().unwrap();
-            if *held != want {
-                hold(want);
-                *held = want;
-            }
-        }
-
-        pub(super) fn before_make() {
-            if mode().starts_with("hold-") {
-                held(true);
-            }
-        }
-
-        pub(super) fn before_drop() {
-            if mode() == "hold-drop" {
-                held(true);
-            }
-        }
-
-        pub(super) fn after_make(title: &str, altgr: bool) {
-            let made = Instant::now();
-            *MADE.lock().unwrap() = Some(made);
-            println!("TMPALT layout step done, mode {} '{title}'", mode());
-            if mode().starts_with("hold-") {
-                thread::spawn(|| {
-                    thread::sleep(Duration::from_millis(700));
-                    held(false);
-                });
-            }
-            if mode() == "look" {
-                let mut looks = 0;
-                let mut first = None;
-                loop {
-                    looks += 1;
-                    let saw = look();
-                    let ms = made.elapsed().as_millis();
-                    first.get_or_insert(saw);
-                    if saw == altgr || ms > 8000 {
-                        println!(
-                            "TMPALT LOOK '{title}' want_altgr={altgr} got={} first={first:?} looks={looks} ms={ms}",
-                            saw == altgr
-                        );
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(5));
-                }
-            }
-        }
-
-        pub(super) fn right_alt_goes_down(with_ctrl: bool) {
-            let ms = MADE.lock().unwrap().unwrap().elapsed().as_millis();
-            println!("TMPALT right Alt goes down ms={ms} with_ctrl={with_ctrl}");
-        }
-
-        unsafe extern "system" fn swallow(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-            if code >= 0 {
-                // SAFETY: a low-level keyboard hook's `lParam` points at the
-                // message's `KBDLLHOOKSTRUCT` for the length of the call.
-                let k = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
-                let up = k.flags & 0x80 != 0;
-                match k.vkCode {
-                    0xA5 => {
-                        SEEN.fetch_or(if up { 4 } else { 2 }, SeqCst);
-                        return LRESULT(1);
-                    }
-                    0xA2 => {
-                        SEEN.fetch_or(u32::from(!up), SeqCst);
-                        return LRESULT(1);
-                    }
-                    _ => {}
-                }
-            }
-            // SAFETY: the arguments the hook was called with.
-            unsafe { CallNextHookEx(None, code, w, l) }
-        }
-
-        /// Whether Windows puts a left Ctrl down for a right Alt pressed now,
-        /// behind a hook that keeps the press from the window and the capture.
-        fn look() -> bool {
-            SEEN.store(0, SeqCst);
-            // SAFETY: the hook is set, called inside `SendInput` and removed
-            // on this thread; each input is well formed and of its own size.
-            unsafe {
-                let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(swallow), None, 0);
-                assert!(!hook.0.is_null(), "TMPALT no hook");
-                for up in [false, true] {
-                    let input = INPUT {
-                        r#type: INPUT_KEYBOARD as u32,
-                        Anonymous: INPUT_0 {
-                            ki: KEYBDINPUT {
-                                wVk: 0xA5,
-                                wScan: 0x38,
-                                dwFlags: 1 | if up { KEYEVENTF_KEYUP as u32 } else { 0 },
-                                time: 0,
-                                dwExtraInfo: 0,
-                            },
-                        },
-                    };
-                    SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
-                }
-                let _ = UnhookWindowsHookEx(hook);
-            }
-            let seen = SEEN.load(SeqCst);
-            assert_eq!(seen & 6, 6, "TMPALT the hook was not handed the right Alt");
-            seen & 1 != 0
-        }
-    }
 
     /// The Danish layout, which has AltGr.
     const DANISH: (&str, usize) = ("00000406", 0x0406);
