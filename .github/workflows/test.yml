@@ -79,6 +79,7 @@ jobs:
               - 'packages/extension/**'
             desktop:
               - 'packages/desktop/**'
+              - 'rust-toolchain.toml'
             shared:
               - 'packages/shared/**'
             schema:
@@ -91,8 +92,9 @@ jobs:
             # workflow, the composite actions it loads, and the root npm
             # manifests and settings. Fires the full matrix (fixes the `.github/actions/**`
             # under-trigger). Sibling workflows and root configs set a flag only
-            # where a path-filtered job's run depends on them (this list, and
-            # .c8rc.json on the ci bucket) or a test suite holds them
+            # where a path-filtered job's run depends on them (this list,
+            # .c8rc.json on the ci bucket, and rust-toolchain.toml on the
+            # desktop flag) or a test suite holds them
             # (releasePipeline for the publish workflows, and the narrow flags
             # below); the always-on lint/zizmor/actionlint/coverage-upload jobs
             # cover the rest.
@@ -524,11 +526,8 @@ jobs:
         timeout-minutes: 5
         run: npm run check:fresh-clone-setup
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-          components: rustfmt
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
 
       - name: cargo fmt check
         working-directory: packages/desktop/src-tauri
@@ -611,10 +610,8 @@ jobs:
       # and advisories run as SEPARATE steps so a red gate shows which one failed;
       # both block (this job is required by ci-gate and by the publish workflows).
       # Config + the advisory ignore list live in packages/desktop/src-tauri/deny.toml.
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
 
       - name: Cache cargo-deny
         id: cache-cargo-deny
@@ -932,12 +929,14 @@ jobs:
 
       - uses: ./.github/actions/debug-env
 
-      - name: Install Rust toolchain
-        id: toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-          components: llvm-tools-preview
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
+
+      # cargo-llvm-cov reads the coverage data with the LLVM tools of the
+      # toolchain itself, and only this job measures coverage, so the component
+      # is added here and not in the file every job installs from.
+      - name: Add llvm-tools to the Rust install
+        run: rustup component add llvm-tools-preview
 
       # The path follows the sibling tool caches — cargo-mutants in
       # mutation.yml and cargo-deny in the dependency-audit job above — and
@@ -1001,10 +1000,11 @@ jobs:
       # than trusting it. The floor is the cold start a bare key gives.
       #
       # THIS family alone keys on the toolchain as well (docent#700): the
-      # `cachekey` output of the toolchain step above sits in its prefix, and
-      # its one fallback is that same prefix, so a lockfile bump warm-starts
-      # from this job's own tree under the same toolchain and a toolchain move
-      # starts cold. The coverage steps below are why: `cargo llvm-cov`
+      # hash of rust-toolchain.toml, the root file that names the Rust version,
+      # sits in its prefix, and its one fallback is that same prefix, so a
+      # lockfile bump warm-starts from this job's own tree under the same
+      # toolchain and a new Rust version starts cold. The coverage steps below
+      # are why: `cargo llvm-cov`
       # reports on every test binary under its target directory whose name
       # matches a workspace target, and its clean (`cargo clean --package`)
       # reaches only the files the current toolchain's layout names. A tree
@@ -1039,9 +1039,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             packages/desktop/src-tauri/target
-          key: ${{ runner.os }}-cargo-rust-tests-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('packages/desktop/src-tauri/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-rust-tests-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('packages/desktop/src-tauri/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-rust-tests-${{ steps.toolchain.outputs.cachekey }}-
+            ${{ runner.os }}-cargo-rust-tests-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Create frontend dist directory
         working-directory: packages/desktop
@@ -1134,7 +1134,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             packages/desktop/src-tauri/target
-          key: ${{ runner.os }}-cargo-rust-tests-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('packages/desktop/src-tauri/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-rust-tests-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('packages/desktop/src-tauri/Cargo.lock') }}
 
       - name: Upload Rust coverage reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -1235,10 +1235,8 @@ jobs:
 
       - uses: ./.github/actions/debug-env
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
 
       # The `vectors` family: the same paths and the same save posture as the
       # desktop-rust-tests cargo cache, under a family segment of its own so
@@ -1420,11 +1418,8 @@ jobs:
               libayatana-appindicator3-dev \
               librsvg2-dev
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-          components: clippy
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
 
       # The `xcompile` family keeps its fallback inside its own family, by the
       # isolation argued below. Its key shape (less the toolchain segment that
@@ -1623,10 +1618,8 @@ jobs:
       - name: Build desktop frontend dist
         run: node scripts/build-desktop-dist.js
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
 
       # The `e2e` family: a release build, so its tree is its own, with no
       # fallback into the test jobs' debug trees. The save posture is the

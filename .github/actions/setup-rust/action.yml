@@ -1,0 +1,13 @@
+name: Set up Rust
+description: >
+  Installs the Rust version that rust-toolchain.toml at the repository root
+  names, prints it in the log, and fails when the version in use is another
+  one, or when a second toolchain file is tracked anywhere in the tree.
+  setup.sh beside this file holds the steps. It expects rustup on the runner,
+  as the hosted images have it, and a checkout of the repository.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"

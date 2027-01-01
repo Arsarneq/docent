@@ -6,8 +6,8 @@
 # the judgments written in them are read by reviewers, never by this check.
 # Re-runs when the PR body is edited. The classes that skip the sections, each
 # with the inputs deciding it: dependency-only PRs (manifests, lockfiles,
-# action-pin bumps), decided from the diff alone; and the release pipeline's own
-# regeneration PR, decided from the diff plus the head branch the check derives
+# action-pin bumps, a new Rust version), decided from the diff alone; and the
+# release pipeline's own regeneration PR, decided from the diff plus the head branch the check derives
 # from the event inputs supplied below — a branch on this repository, and
 # nothing for a pull request opened from anywhere else. A diff whose changed
 # files are the area map, alone or together with the clause registry, records
