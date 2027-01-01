@@ -9,11 +9,17 @@ version: 2
 # as minor and joins its group; the windows-core pin is excluded from its group,
 # so a line bump of either pin keeps its own pull request
 # (the freshness gate below holds it red until both pins move together).
+# Each entry's cooldown makes a version update wait until the release is seven
+# days old: harmful releases are mostly found within days, and a green CI run
+# does not show one. A security update never waits (docs/guides/ci.md, The
+# workflow inventory).
 updates:
   - package-ecosystem: 'npm'
     directory: '/'
     schedule:
       interval: 'weekly'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - 'dependencies'
@@ -46,6 +52,8 @@ updates:
     directory: '/packages/extension/tests/e2e'
     schedule:
       interval: 'weekly'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     labels:
       - 'dependencies'
@@ -63,6 +71,8 @@ updates:
     directory: '/packages/desktop/tests/integration'
     schedule:
       interval: 'weekly'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     labels:
       - 'dependencies'
@@ -81,6 +91,8 @@ updates:
     directory: '/packages/desktop/tests/e2e'
     schedule:
       interval: 'weekly'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     labels:
       - 'dependencies'
@@ -99,6 +111,8 @@ updates:
     directory: '/reference-implementations/control-client'
     schedule:
       interval: 'weekly'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     labels:
       - 'dependencies'
@@ -115,6 +129,8 @@ updates:
     directory: '/reference-implementations/mcp-server'
     schedule:
       interval: 'weekly'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     labels:
       - 'dependencies'
@@ -131,6 +147,8 @@ updates:
     directory: '/packages/desktop/src-tauri'
     schedule:
       interval: 'weekly'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - 'dependencies'
@@ -175,6 +193,8 @@ updates:
     directory: '/packages/desktop/src-tauri/tools/bindgen'
     schedule:
       interval: 'weekly'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 1
     # Held with windows-core on 0.100, see the desktop entry above.
     ignore:
@@ -188,6 +208,8 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     labels:
       - 'dependencies'

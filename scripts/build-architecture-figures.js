@@ -48,10 +48,27 @@ function build() {
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });
   // --seq draws a dynamic view as lanes; --flat writes every picture into one folder.
-  execFileSync('npx', ['--yes', TOOL, 'export', 'png', '--seq', '--flat', '-o', OUT, MODEL_DIR], {
-    stdio: 'inherit',
-    shell: process.platform === 'win32',
-  });
+  // On macOS the tool brings fsevents, whose install script npm asks about; npx
+  // reads the answer from its own flag and not from package.json.
+  execFileSync(
+    'npx',
+    [
+      '--yes',
+      '--allow-scripts=fsevents',
+      TOOL,
+      'export',
+      'png',
+      '--seq',
+      '--flat',
+      '-o',
+      OUT,
+      MODEL_DIR,
+    ],
+    {
+      stdio: 'inherit',
+      shell: process.platform === 'win32',
+    },
+  );
   // The tool's own reading of the model decides what it draws. Where it and
   // this repository's reading of the views differ, nothing is changed.
   const drawn = readdirSync(OUT)

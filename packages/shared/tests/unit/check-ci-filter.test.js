@@ -225,7 +225,7 @@ describe('evaluateContract — invariant 2 (no broad ci / ciCore shape)', () => 
     assert.deepEqual(evaluateContract(makeWorkflow()), []);
   });
 
-  it('fires when ciCore carries more than the four environment-wide globs', () => {
+  it('fires when ciCore carries more than the environment-wide globs', () => {
     const base = makeWorkflow({ filters: { ciCore: [...CI_CORE_GLOBS, '.github/workflows/**'] } });
     const problems = evaluateContract(base);
     assert.ok(problems.some((p) => p.includes('ciCore globs must be exactly')));
