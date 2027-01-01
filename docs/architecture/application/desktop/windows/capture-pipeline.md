@@ -78,4 +78,4 @@ What a person who starts a recording gets where a part is slow or fails:
 
 ## Where the code is
 
-Timing constants live in `src/capture/timing.rs`: correlation windows, the click-redundancy window, debounce intervals, the worker tick. The flush and shutdown bounds live beside the pool in `src/capture/worker_pool.rs`, and start's bounds in `src/capture/windows.rs`. The registry rows of DCP-2 and DCP-12 name the tests.
+Timing constants live in `src/capture/timing.rs`: correlation windows, the window within which a selection can be the last left click's own, debounce intervals, the worker tick. The flush and shutdown bounds live beside the pool in `src/capture/worker_pool.rs`, and start's bounds in `src/capture/windows.rs`. The registry rows of DCP-2 and DCP-12 name the tests.

@@ -53,8 +53,8 @@ Conflict resolution is **graded**. Pulling first lets the
 client observe a concurrent server change _before_ its own push can overwrite
 it, so a divergence is detected and surfaced instead of silently lost. A unit
 that only changed locally is pushed automatically; an incoming change to a
-recording the user already has is held for review; a unit changed on both sides
-becomes a conflict the user resolves. The server is never involved in any of
+recording the user already has is held for review; a unit that diverged, as
+[SP-9](#reconcile-phase) states it, becomes a conflict the user resolves. The server is never involved in any of
 this — it only stores and returns payloads.
 
 One recording, followed through successive cycles of one client ("here" in the table), shows the three states the reconcile phase compares ([SP-9](#reconcile-phase)): the local version, the incoming version that the pull landed in the snapshot, and the baseline. The client and the server start agreed on the recording "Submit a new expense report" with two steps.
