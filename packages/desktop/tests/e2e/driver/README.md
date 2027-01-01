@@ -6,7 +6,7 @@ The desktop end-to-end suite gives the app real keyboard and mouse input, the wa
 
 - `plan.mjs` turns a steps file into a flat list of input events. It is pure, so it is tested anywhere: `node --test packages/desktop/tests/e2e/driver/plan.test.mjs`.
 - `drive.ps1` is the Windows executor. It runs the planner, checks the guard's window before every input op, sends the events and writes a timestamped log.
-- `drive.test.ps1` is the Windows integration test. It opens its own small text-box window, drives input into it and reads back exactly what arrived. It takes over the keyboard and the mouse for about half a minute, so run it only on a machine nobody is using, such as a CI runner.
+- `drive.test.ps1` is the Windows integration test. It opens its own small text-box window, drives input into it and reads back exactly what arrived. It takes over the keyboard and the mouse for about a minute, so run it only on a machine nobody is using, such as a CI runner.
 
 ## Steps file
 
@@ -28,7 +28,7 @@ A JSON array, run in order:
 | `{ "click": { "id": "btn-commit-step" } }` | A click on the middle of a UI Automation element, by automation id, or by name: `{ "name": "Paste", "control": "MenuItem" }` (`control` is optional). `id` and `name` are strings, so a control id is `"15"`. The element is looked for in the windows the guard names, for up to two seconds. Exactly one must match, or `"index"` picks one (from 0). Where UI Automation finds nothing, the Win32 search below is tried. |
 | `"button": "right"` and `"count": 2` on a `click` step | Right or middle button; a double click. The default is one left click. |
 | `{ "move": { ... } }` | The pointer on the same kinds of target, with no button. |
-| `"within": 3000` on a `window` step | Waits up to that long for the guard's window to be the foreground one, then goes on (or stops with exit 3). It replaces a fixed `wait` after anything that brings another window forward: a click that brings an app forward, a dialog. A menu of the same process does not change which process is in front, so it is no reason to wait: the next click on one of its items finds the item, waiting up to two seconds for it. |
+| `"within": 3000` on a `window` step | Waits up to that long for the guard's window to be the foreground one and shown, then goes on (or stops with exit 3). Windows can put a window in front before it shows it, as it does with a dialog that is still setting itself up; until then a person cannot act on it, and a mouse step finds nothing in it. It replaces a fixed `wait` after anything that brings another window forward: a click that brings an app forward, a dialog. A guard with no `within` goes by the process and the title alone. A menu of the same process does not change which process is in front, so it is no reason to wait: the next click on one of its items finds the item, waiting up to two seconds for it. |
 
 The Win32 search, for classic controls that UI Automation shows only as bare panes:
 
@@ -79,7 +79,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packages/desktop/tests/e2e/d
 | --- | --- |
 | 0 | Done. |
 | 2 | The planner refused the steps; nothing was sent. |
-| 3 | A window did not match a guard; nothing more was sent. |
+| 3 | A window did not match a guard, or a waiting guard's window was in front but not shown in time; nothing more was sent. |
 | 4 | A character has no key on the layout, a `layout` step stopped the run (its layout was not taken, its right Alt did not become AltGr in time, or it could not look), or Windows refused or dropped the input. |
 | 5 | A mouse step's element was not found, or several matched and no `index` picked one. |
 

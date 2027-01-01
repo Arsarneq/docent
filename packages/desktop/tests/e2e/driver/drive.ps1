@@ -299,6 +299,8 @@ public static class Win32Find {
     EnumWindows((h, l) => { if (IsWindowVisible(h)) found.Add(h); return true; }, IntPtr.Zero);
     return found;
   }
+  // Whether Windows counts the window as shown.
+  public static bool Shown(IntPtr h) { return IsWindowVisible(h); }
   public static string ClassOf(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
   static int[] Box(RECT r) { return new int[] { r.L, r.T, r.R, r.B }; }
   // Visible child windows of a top-level window with this control id (and
@@ -384,7 +386,13 @@ function Get-Window($h) {
   }
   return @{ process = $name; title = [DriverInput]::Title($h) }
 }
-function Get-Foreground { return Get-Window ([DriverInput]::GetForegroundWindow()) }
+# The window in front, and whether Windows counts it as shown.
+function Get-Foreground {
+  $h = [DriverInput]::GetForegroundWindow()
+  $w = Get-Window $h
+  $w.shown = [Win32Find]::Shown($h)
+  return $w
+}
 function Test-Guard($e, $w) {
   return ((-not $e.process) -or ($w.process -eq $e.process)) -and ((-not $e.title) -or ($w.title -match $e.title))
 }
@@ -425,7 +433,9 @@ function Resolve-Target($e) {
       } catch { $script:readErrors += 1; $script:lastReadError = $_.Exception.Message }   # an element that went away while it was read
     }
     # Owned windows the guard names (a common file dialog), which UI
-    # Automation does not list among the desktop's children.
+    # Automation does not list among the desktop's children. The window in
+    # front is read right before them, for the log of a target not found.
+    $front = Get-Foreground
     foreach ($h in [Win32Find]::Tops()) {
       if ($tops -contains $h) { continue }
       try {
@@ -449,7 +459,7 @@ function Resolve-Target($e) {
   } while ((Get-Date) -lt $deadline)
   if ($found.Count -eq 0 -or $pick -ge $found.Count -or ($found.Count -gt 1 -and $null -eq $t.index)) {
     Write-Log "target ${what}: $($found.Count) match(es); stopped"
-    Write-TargetContext $e $AE $tops
+    Write-TargetContext $e $AE $tops $front
     Write-Host "input-driver: $what matched $($found.Count) element(s) in the guard's windows; a mouse step needs exactly one, or an index"
     Stop-Run 5
   }
@@ -509,7 +519,9 @@ function Find-Win32($t, $tops) {
 
 # For a target that was not found: which top-level windows the guard took,
 # and the first elements under each, so the log shows what the search saw.
-function Write-TargetContext($e, $AE, $tops) {
+# The last line is the window that was in front at the search's last look,
+# whether it met the guard and whether it was shown.
+function Write-TargetContext($e, $AE, $tops, $front) {
   if ($script:readErrors -gt 0) { Write-Log "  read errors: $($script:readErrors), last: $($script:lastReadError)" }
   $all = $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
   Write-Log "  top-level windows: $($all.Count)"
@@ -532,6 +544,7 @@ function Write-TargetContext($e, $AE, $tops) {
   foreach ($h in $tops) {
     foreach ($line in [Win32Find]::Describe($h, 40)) { Write-Log "  win32 $line" }
   }
+  Write-Log "  foreground at the last look: process=$($front.process) title='$($front.title)' shown=$($front.shown) guard=$(Test-Guard $e $front)"
 }
 
 # Checks the window under the point against the step's guard, moves the
@@ -573,11 +586,21 @@ foreach ($e in $events) {
     'assert' {
       if ($e.any) { $fg = Get-Foreground; Write-Log "guard any (foreground process=$($fg.process) title=$($fg.title))"; break }
       $fg = Get-Foreground
-      # A guard with "within" waits that long for its window to come forward.
-      if ($e.within) {
+      # A guard with "within" waits for its window (README.md, section Steps
+      # file); a wait of 0 is one look.
+      if ($null -ne $e.within) {
         $deadline = (Get-Date).AddMilliseconds([int]$e.within)
-        while (-not (Test-Guard $e $fg) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50; $fg = Get-Foreground }
-        Write-Log "guard waited (within $($e.within)) foreground process=$($fg.process) title=$($fg.title)"
+        $hidden = $false
+        while (-not ((Test-Guard $e $fg) -and $fg.shown) -and (Get-Date) -lt $deadline) {
+          if ((Test-Guard $e $fg) -and -not $hidden) { $hidden = $true; Write-Log "guard's window in front, not shown yet (process=$($fg.process) title=$($fg.title))" }
+          Start-Sleep -Milliseconds 50; $fg = Get-Foreground
+        }
+        Write-Log "guard waited (within $($e.within)) foreground process=$($fg.process) title=$($fg.title) shown=$($fg.shown)"
+        if ((Test-Guard $e $fg) -and -not $fg.shown) {
+          Write-Log "guard NOT SHOWN wanted process=$($e.process) title=$($e.title): in front, not shown within $($e.within) ms"
+          Write-Host "input-driver: the foreground window is $($fg.process) '$($fg.title)', the one the steps named, but Windows did not show it within $($e.within) ms; stopped"
+          Stop-Run 3
+        }
       }
       if (-not (Test-Guard $e $fg)) {
         Write-Log "guard MISMATCH wanted process=$($e.process) title=$($e.title) got process=$($fg.process) title=$($fg.title)"
