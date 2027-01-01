@@ -16,6 +16,10 @@
  * It is data access, not a check — it has no CLI and holds nothing on its own.
  * What each consumer does with what it reads stays that check's own subject.
  *
+ * One path here belongs to no governance file: the Rust version file's, which
+ * the CI checks that read it take from this module because each of them loads
+ * it already.
+ *
  * Two neighbours a reader arriving here will want. The AREA MAP's loader is
  * deliberately not here: it lives with its own check
  * ([`check-area-map.js`](./check-area-map.js)), whose own imports are node
@@ -36,6 +40,13 @@ import { readFileSync } from 'node:fs';
  * a check names in its output is the path it read.
  */
 export const REGISTRY_PATH = 'docs/clause-registry.json';
+
+/**
+ * Repo-relative path of the file that names the Rust version. rustup sets the
+ * name; every check that reads the file, or holds another file to it, takes
+ * this constant rather than restating the literal.
+ */
+export const RUST_VERSION_FILE = 'rust-toolchain.toml';
 
 /** `name` of the refusal {@link loadRegistry} raises on a file that is not the registry. */
 export const REGISTRY_INPUT_ERROR_NAME = 'ClauseRegistryInputError';

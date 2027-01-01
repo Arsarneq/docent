@@ -188,7 +188,7 @@ These are [`ci.md`](ci.md), [`local-ci.md`](local-ci.md) and the test guides wit
 - The reader is the one the opening sentence names, where it names one.
 - Cell prose that repeats a workflow goes; the file itself holds it.
 - A Covers cell holds a summary of what the test file covers and names no test; the rest is in the test file.
-- A table a check reads keeps every row, column and cell the check reads, a row of [`unit.md`](../test/unit.md) keeps the shape `unit.md` states for it, and the Clause form row keeps what [One home and unit length](#minting-or-changing-a-clause) has it state.
+- A table a check reads keeps every row, column and cell the check reads, a row of a test guide's suite table keeps the shape [`unit.md`](../test/unit.md) states for it, and the Clause form row keeps what [One home and unit length](#minting-or-changing-a-clause) has it state.
 
 Clause text in these guides is outside these rules, and outside the cut of what the reader does not need.
 

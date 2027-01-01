@@ -21,6 +21,7 @@ import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import http from 'http';
+import { waitForWorkerStart } from '../helpers/extension-started.js';
 import { installReadyProbe, waitForFrameReady } from '../helpers/frame-ready.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,6 +70,7 @@ const test = base.extend({
     if (context.serviceWorkers().length > 0) sw = context.serviceWorkers()[0];
     else sw = await context.waitForEvent('serviceworker');
     await installReadyProbe(sw);
+    await waitForWorkerStart(sw);
     await use(sw);
   },
 });

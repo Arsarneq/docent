@@ -103,6 +103,8 @@ Local loops:
 
 In CI the same steps run in the `extension-e2e-tests`, `desktop-rust-tests`, `desktop-corpus-diff`, `desktop-vectors-produce` and `desktop-vectors-diff` jobs; the CI guide's [table of test jobs](../guides/ci.md#path-filtered-test-jobs) says what each does.
 
+The page server's port (STC-4) lies in the range Linux gives connections their local ports from. A connection from 127.0.0.1 that got the port blocks the server, and for about a minute longer when the side that got it closed first. `extension-e2e-tests` therefore reserves the port before the job installs or tests anything, and prints what holds the port when the corpus step fails. A local run on Linux that stops with `EADDRINUSE` right after other tests can be started again a minute later.
+
 The structural hygiene locks (STC-11) also run over the committed vectors with the shared unit suite (`npm run test:shared`), with no producer involved.
 
 ### When a capture change turns the check red
@@ -501,7 +503,7 @@ The desktop leg reuses this machinery (the same meta-schema, the locks STC-11 st
 ## Out of scripted reach (loud exclusions)
 
 - **Autofill fills (docent#233).** Chrome's autofill dropdown is browser chrome: neither Playwright nor CDP can select an entry. No scripted session and no manual scenario covers it. The issue is its home.
-- **`context_open`/`context_switch`/`context_close` as user actions.** Tab/window chrome interactions have no trusted-input driver: a scripted `bringToFront`/`page.close()` is programmatic by definition, and capture rightly filters it. `ext-tab-open` pins the in-page half of the boundary. A user click that opens a tab records the click plus the entries of the new context's establishment (core CP-17): its `context_open` and the navigation that loads the link's destination.
+- **`context_open`/`context_switch`/`context_close` as user actions.** Tab/window chrome interactions have no trusted-input driver: a scripted `bringToFront`/`page.close()` is programmatic by definition. `ext-tab-open` pins the in-page half of the boundary. A user click that opens a tab records the click plus the entries of the new context's establishment (core CP-17): its `context_open` and the navigation that loads the link's destination.
 - **Recorder-presence loss (docent#222/#226).** The corpus deliberately runs under the frame-readiness discipline that controls this failure class away. Adversarial injection timing belongs to those issues, not to deterministic scripting.
 
 ## Known caveats

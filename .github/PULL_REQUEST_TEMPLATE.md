@@ -54,9 +54,10 @@ the per-doc lines:
 governance-data-only: <why the documented governance goals survive this edit>
 
 The admitted classes skip this section entirely: dependency-only PRs (lockfiles,
-dependency-only manifest changes, action-pin bumps), and the release pipeline's own
-regeneration PR on its automation branch. See .github/CONTRIBUTING.md ("Docs
-Disposition and Change Record") for each class's admission test. -->
+dependency-only manifest changes, action-pin bumps, a new Rust version), and the
+release pipeline's own regeneration PR on its automation branch. See
+.github/CONTRIBUTING.md ("Docs Disposition and Change Record") for each class's
+admission test. -->
 
 ## Change record
 
