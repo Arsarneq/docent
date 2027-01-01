@@ -9,10 +9,8 @@ version: 2
 # as minor and joins its group; the windows-core pin is excluded from its group,
 # so a line bump of either pin keeps its own pull request
 # (the freshness gate below holds it red until both pins move together).
-# Each entry's cooldown makes a version update wait until the release is seven
-# days old: harmful releases are mostly found within days, and a green CI run
-# does not show one. A security update never waits (docs/guides/ci.md, The
-# workflow inventory).
+# What each entry's cooldown does, and why: docs/guides/ci.md, The workflow
+# inventory.
 updates:
   - package-ecosystem: 'npm'
     directory: '/'
