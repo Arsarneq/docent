@@ -31,6 +31,45 @@ const PAGE_HTML = /* html */ `<!DOCTYPE html>
   <input id="input-ctrl-a" type="text" value="Select all this text">
 </body></html>`;
 
+/**
+ * Find the world the recorder runs in, on the page a CDP session is attached
+ * to, and return a function that evaluates an expression there.
+ */
+async function recorderWorldOf(session) {
+  const worlds = [];
+  session.on('Runtime.executionContextCreated', ({ context: world }) => worlds.push(world));
+  await session.send('Runtime.enable');
+  const recorderWorld = worlds.find(
+    (world) => world.auxData?.type === 'isolated' && world.origin.startsWith('chrome-extension://'),
+  );
+  expect(recorderWorld, 'the world the recorder runs in').toBeTruthy();
+  return (expression) =>
+    session.send('Runtime.evaluate', { contextId: recorderWorld.id, expression });
+}
+
+/**
+ * Run `send` with the recorder's zero-delay timers held back, then run them in
+ * the order they were set. The recorder settles a key press in such a timer.
+ * Events sent one at a time give a busy machine room to run it between two
+ * characters of one press, where the recorder writes something else
+ * (docent#1278); held back, it runs behind them each time.
+ */
+async function aheadOfTheRecordersTimers(session, send) {
+  const inRecorderWorld = await recorderWorldOf(session);
+  await inRecorderWorld(`(() => {
+    const real = globalThis.setTimeout;
+    const held = [];
+    globalThis.setTimeout = (task, ms, ...rest) =>
+      ms ? real(task, ms, ...rest) : held.push(() => task(...rest));
+    globalThis.runHeldTimers = () => {
+      globalThis.setTimeout = real;
+      for (const task of held) task();
+    };
+  })()`);
+  await send();
+  await inRecorderWorld('globalThis.runHeldTimers()');
+}
+
 test.describe('Keyboard Capture', () => {
   test.beforeEach(async ({ testPage, serviceWorker }) => {
     await setTestContent(testPage, PAGE_HTML);
@@ -1986,16 +2025,7 @@ test.describe('Every key press that is not text', () => {
     context,
   }) => {
     const session = await context.newCDPSession(testPage);
-    const worlds = [];
-    session.on('Runtime.executionContextCreated', ({ context: world }) => worlds.push(world));
-    await session.send('Runtime.enable');
-    const recorderWorld = worlds.find(
-      (world) =>
-        world.auxData?.type === 'isolated' && world.origin.startsWith('chrome-extension://'),
-    );
-    expect(recorderWorld, 'the world the recorder runs in').toBeTruthy();
-    const inRecorderWorld = (expression) =>
-      session.send('Runtime.evaluate', { contextId: recorderWorld.id, expression });
+    const inRecorderWorld = await recorderWorldOf(session);
     await inRecorderWorld(`(() => {
       const real = globalThis.setTimeout;
       globalThis.holdTimerTasks = false;
@@ -2175,9 +2205,11 @@ test.describe('Every key press that is not text', () => {
     await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
     await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
     await testPage.keyboard.press('ArrowLeft');
-    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
-    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
-    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await aheadOfTheRecordersTimers(session, async () => {
+      await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+      await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+      await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    });
     await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
     expect(await testPage.inputValue('#text')).toBe('a´´b');
     await testPage.locator('#btn').click();
@@ -2297,9 +2329,11 @@ test.describe('Every key press that is not text', () => {
     await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
     await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
     await testPage.locator('#text').click();
-    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
-    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
-    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await aheadOfTheRecordersTimers(session, async () => {
+      await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+      await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+      await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    });
     await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
     await testPage.locator('#btn').click();
     const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
