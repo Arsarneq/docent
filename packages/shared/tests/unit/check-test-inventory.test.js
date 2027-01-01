@@ -71,6 +71,7 @@ import {
   auditKillSetMembership,
   auditMutationKillSets,
   auditRegistrationClosure,
+  auditSuiteIndex,
   classifySpecifier,
   classifyTestSurface,
   coversGrowth,
@@ -103,6 +104,7 @@ import {
   gitEntries,
   identifiesSameFile,
   killSetTargets,
+  linkTarget,
   nodeTestArguments,
   normalizePath,
   parseTables,
@@ -475,14 +477,13 @@ describe('auditInventories — the extraction fails loudly', () => {
   });
 });
 
-/** An inventory that opts into the row shape, over one `##` section of one document. */
-const shaped = (section = 'Unit', rowShape = true) => ({
+/** An inventory over one `##` section of one document. */
+const shaped = (section = 'Unit') => ({
   doc: 'docs/unit.md',
   section,
   header: ['Test file', 'Covers'],
   dir: `tests/${section.toLowerCase()}`,
   selects: (name) => /^[^/]+\.test\.js$/.test(name),
-  ...(rowShape ? { rowShape } : {}),
 });
 
 /**
@@ -748,7 +749,7 @@ describe('growthSummary — the grown cells as the job summary shows them', () =
   });
 });
 
-describe('auditInventories — the row shape of an opted-in inventory', () => {
+describe('auditInventories — the row shape of an inventory', () => {
   const ok = '| `b.test.js` | The b module. |';
 
   it('passes a Covers cell of any length: a long cell is no row-shape problem', () => {
@@ -778,7 +779,7 @@ describe('auditInventories — the row shape of an opted-in inventory', () => {
     assertOneRowShape(result, /delimiter line is not in the compact form.*\| --- \| --- \|/);
   });
 
-  it('passes a padded table in an inventory that has not opted in', () => {
+  it('reds a padded table whatever its entry states', () => {
     const lines = [
       '## Unit',
       '',
@@ -787,8 +788,8 @@ describe('auditInventories — the row shape of an opted-in inventory', () => {
       '| `b.test.js` | The b module. |',
       '',
     ];
-    const result = auditShape(lines, ['tests/unit/b.test.js'], [shaped('Unit', false)]);
-    assert.deepEqual(formatProblems(result), []);
+    const result = auditShape(lines, ['tests/unit/b.test.js']);
+    assert.equal(result.rowShape.length, 2, JSON.stringify(result.rowShape));
   });
 
   it('passes a cell holding an escaped pipe', () => {
@@ -4970,6 +4971,14 @@ describe('real-tree lock', () => {
     );
   });
 
+  it('the committed table of suites agrees with the registry', () => {
+    assert.deepEqual(
+      formatProblems(auditSuiteIndex({ files: trackedFiles(), readFile: readRepoFile })),
+      [],
+      'docs/test/README.md "The suites" must show each registered page with its folders',
+    );
+  });
+
   it('the committed registration closes', () => {
     assert.deepEqual(
       formatProblems(auditRegistrationClosure({ files: trackedFiles(), readFile: readRepoFile })),
@@ -5012,6 +5021,7 @@ describe('real-tree lock', () => {
       auditRegistrationClosure,
       auditMutationKillSets,
       auditKillSetMembership,
+      auditSuiteIndex,
     };
     const COVERS = `this guard covers ${Object.keys(audits).join(', ')}`;
 
@@ -5153,6 +5163,7 @@ describe('real-tree lock', () => {
     for (const dir of [
       'packages/extension/tests/e2e/specs',
       'packages/desktop/tests/integration',
+      'packages/desktop/tests/e2e/specs',
     ]) {
       const selects = ruleFor(dir);
       for (const name of ['a.spec.js', 'a.test.js', 'a.spec.mjs', 'a.test.ts', 'deep/a.spec.js']) {
@@ -5942,5 +5953,113 @@ describe('quotepath policy — one home, no second copy', () => {
         `\`trackedFilesUnder\`'s docblock in ${HELPER_HOME}, and a second copy drifts one edit at a ` +
         `time: ${copies.join(', ')}`,
     );
+  });
+});
+
+describe('linkTarget — a link URL written in a file, as a repo-relative path', () => {
+  it('resolves from the directory of the file, dropping anchor, query and closing slash', () => {
+    assert.equal(linkTarget('docs/test/README.md', '../../pkg/a/tests/'), 'pkg/a/tests');
+    assert.equal(linkTarget('docs/test/README.md', 'sub/b.md#run'), 'docs/test/sub/b.md');
+    assert.equal(linkTarget('README.md', 'a.md?plain=1'), 'a.md');
+  });
+
+  it('names nothing for an external scheme or a bare anchor', () => {
+    for (const url of ['https://example.com/a.md', 'mailto:a@example.com', '#run', '']) {
+      assert.equal(linkTarget('docs/test/README.md', url), null, url);
+    }
+  });
+});
+
+describe('the table of suites — each registered page, with its folders', () => {
+  const inventories = [
+    { doc: 'docs/test/a.md', dir: 'pkg/a/tests', alsoIn: ['pkg/a/src'] },
+    { doc: 'docs/test/sub/b.md', dir: 'pkg/b/tests' },
+  ];
+  const files = ['pkg/a/tests/x.test.js', 'pkg/a/src/lib.rs', 'pkg/b/tests/y.spec.js'];
+  const folder = (dir) => `[\`${dir}/\`](../../${dir}/)`;
+  const row = (suite, testsIn) => `| ${suite} | Unit | ${testsIn} | run |`;
+  const A = row('[A](a.md)', `${folder('pkg/a/src')}, ${folder('pkg/a/tests')}`);
+  const B = row('[B](sub/b.md)', folder('pkg/b/tests'));
+  const table = (rows) => [
+    '| Suite | Layer | Tests in | How to run |',
+    '| --- | --- | --- | --- |',
+    ...rows,
+    '',
+  ];
+  const page = (lines) => ['# Tests', '', '## The suites', '', ...lines].join('\n');
+  const audit = (content, tracked = files) =>
+    auditSuiteIndex({ files: tracked, readFile: () => content, inventories });
+
+  /** Exactly one verdict, naming its cause, printed under one block. */
+  const assertOne = (result, pattern) => {
+    assert.equal(result.suiteIndex.length, 1, JSON.stringify(result.suiteIndex));
+    assert.match(result.suiteIndex[0], pattern);
+    assert.equal(formatProblems(result).length, 1);
+    assert.doesNotMatch(formatProblems(result)[0], /no wording/);
+  };
+
+  it('passes one row per page, a declared extra folder among its folders', () => {
+    assert.deepEqual(audit(page(table([A, B]))).suiteIndex, []);
+  });
+
+  it('reds a page that cannot be read', () => {
+    assertOne(audit(null), /could not be read/);
+  });
+
+  it('reds a section without the table', () => {
+    assertOne(audit(page(['No table.'])), /found 0/);
+  });
+
+  it('reds a second table of the same header', () => {
+    assertOne(audit(page([...table([A, B]), ...table([A])])), /found 2/);
+  });
+
+  it('reds a Suite cell that is not one link', () => {
+    for (const suite of ['A', '[A](a.md) and [B](sub/b.md)']) {
+      const extra = row(suite, folder('pkg/a/tests'));
+      assertOne(audit(page(table([A, B, extra]))), /is not exactly one link/);
+    }
+  });
+
+  it('reds a row for a page no entry registers', () => {
+    const extra = row('[C](c.md)', folder('pkg/a/tests'));
+    assertOne(audit(page(table([A, B, extra]))), /docs\/test\/c\.md.*no entry registers/);
+  });
+
+  it('reds a registered page with no row', () => {
+    assertOne(audit(page(table([A]))), /docs\/test\/sub\/b\.md has no row/);
+  });
+
+  it('reds a registered page with two rows', () => {
+    assertOne(audit(page(table([A, B, B]))), /docs\/test\/sub\/b\.md.*more than once/);
+  });
+
+  it('reds anything but folder links and commas in "Tests in"', () => {
+    for (const more of [', `pkg/a/tests/`', ' and more']) {
+      const bad = row('[B](sub/b.md)', `${folder('pkg/b/tests')}${more}`);
+      assertOne(audit(page(table([A, bad]))), /holds more than folder links/);
+    }
+  });
+
+  it('reds a folder link that shows another path than it opens', () => {
+    const bad = row('[B](sub/b.md)', '[`pkg/a/tests/`](../../pkg/b/tests/)');
+    assertOne(audit(page(table([A, bad]))), /shows `pkg\/a\/tests\/` and links `pkg\/b\/tests`/);
+  });
+
+  it('reds a folder of the page that its row leaves out', () => {
+    const bad = row('[A](a.md)', folder('pkg/a/tests'));
+    assertOne(audit(page(table([bad, B]))), /`pkg\/a\/src`.*not linked/);
+  });
+
+  it('reds a folder the page does not register', () => {
+    for (const dir of ['pkg/a/tests', 'pkg/b']) {
+      const bad = row('[B](sub/b.md)', `${folder('pkg/b/tests')}, ${folder(dir)}`);
+      assertOne(audit(page(table([A, bad]))), new RegExp(`\`${dir}\`.*not registered`));
+    }
+  });
+
+  it('reds a declared extra folder that holds no tracked file', () => {
+    const tracked = files.filter((f) => f !== 'pkg/a/src/lib.rs');
+    assertOne(audit(page(table([A, B])), tracked), /pkg\/a\/src.*no tracked file/);
   });
 });
