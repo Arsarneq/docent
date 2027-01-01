@@ -40,10 +40,10 @@ const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Maximum total time [`WorkerPool::flush_all`] waits for every worker to
 /// acknowledge a commit flush barrier (docent#298) before rescuing the
-/// stragglers' buffers in place and returning. Bounds the step-commit latency
+/// stragglers' buffers in place and returning. Bounds the barrier's latency
 /// exactly as `WORKER_SHUTDOWN_TIMEOUT` bounds shutdown; a genuinely wedged
-/// worker (parked in an unresponsive accessibility call) cannot stall commit
-/// past this — its completed-but-held actions are drained by the pool itself.
+/// worker (parked in an unresponsive accessibility call) cannot stall the
+/// barrier past this — its completed-but-held actions are drained by the pool itself.
 pub const FLUSH_BARRIER_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ---------------------------------------------------------------------------
@@ -576,9 +576,8 @@ pub enum WorkerMessage {
     Event(Box<RawEvent>),
     /// Commit flush barrier (docent#298): drain completed-but-held actions
     /// (`drain_into`) into the action stream, then acknowledge by sending this
-    /// worker's index on the enclosed channel — **without exiting** the loop
-    /// (capture continues after the step commit). Contrast
-    /// [`WorkerMessage::Shutdown`], which drains and then exits.
+    /// worker's index on the enclosed channel — **without exiting** the loop.
+    /// Contrast [`WorkerMessage::Shutdown`], which drains and then exits.
     Flush(mpsc::Sender<usize>),
     /// The typing in a field has ended (a pointer press, a drag or a window
     /// change was dispatched): write the pending `type`, so that it stands
@@ -2164,12 +2163,12 @@ impl WorkerPool {
         }
     }
 
-    /// Flush every live worker's completed-but-held buffers mid-capture — the
-    /// step-commit flush barrier (docent#298) — and wait, bounded by `timeout`,
+    /// Flush every live worker's completed-but-held buffers — the commit flush
+    /// barrier (docent#298) — and wait, bounded by `timeout`,
     /// for all to acknowledge; then emit a [`ActionPayload::BarrierComplete`]
     /// sentinel carrying `barrier_id` as the **last** action on the stream so the
-    /// frontend can confirm delivery of every drained action before it collects
-    /// the step. Unlike [`shutdown`](Self::shutdown) the workers keep running and
+    /// frontend can confirm delivery of every drained action before it goes on.
+    /// Unlike [`shutdown`](Self::shutdown) the workers keep running and
     /// no thread is ever detached — this is a non-terminating drain.
     ///
     /// A worker that does not acknowledge within `timeout` — genuinely wedged in
@@ -2205,7 +2204,7 @@ impl WorkerPool {
         drop(ack_tx);
 
         // Bounded wait for acknowledgements against a single shared deadline (not
-        // per-worker), so total commit latency cannot exceed `timeout`.
+        // per-worker), so the whole wait cannot exceed `timeout`.
         let deadline = Instant::now() + timeout;
         let mut acked: std::collections::HashSet<usize> = std::collections::HashSet::new();
         while acked.len() < expected.len() {
@@ -2241,7 +2240,7 @@ impl WorkerPool {
         // drained actions before it acked (drain_into runs before ack.send in the
         // Flush arm), we waited for every ack, and the in-place rescues above ran
         // before this send — so on the single MPSC action channel this sentinel is
-        // enqueued after every action belonging to the step.
+        // enqueued after every action produced before the barrier.
         emit_barrier_sentinel(&self.action_sender, barrier_id);
 
         // A typing worker that did not answer gives the role up: the next
@@ -3651,7 +3650,7 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 // buffers into the action stream, then acknowledge — but do NOT
                 // break, unlike Shutdown. Because a worker's channel is FIFO, this
                 // marker is processed only after every event dispatched to this
-                // worker before it, so the drain captures the whole step. Holds the
+                // worker before it, so the drain captures them all. Holds the
                 // lock only for the in-memory drain — no backend calls inside.
                 lock_buffers(&pending).drain_into(&action_sender);
                 let _ = ack.send(worker_index);
