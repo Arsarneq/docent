@@ -26,7 +26,8 @@ Each rule carries a stable identifier (**ECP-n**). [Reading a clause](../../../g
 
 1. **Recorder** (`content/recorder.js`) — DOM events in the page, running in the
    content-script isolated world
-2. **Service worker** (`background/service-worker.js`) — Chrome APIs for browser chrome proxies
+2. **Service worker** (`background/service-worker.js`) — the browser's tab and navigation events,
+   through the Chrome APIs
 
 **ECP-1.** The service worker imports everything it needs **statically at
 module scope** — a Manifest V3 service worker cannot use dynamic `import()`
@@ -148,7 +149,7 @@ save those that only the recorder or the service worker declares.
 - `focus` on `window` is the window taking the focus (ECP-18).
 - `pagehide` on `window` is the page being left. A key press not yet written is written (ECP-13).
 
-The service worker captures the browser-chrome proxies in the table of [Browser Chrome Proxies](#browser-chrome-proxies) (ECP-7), each row naming the worker event it is captured from.
+The service worker captures the browser-chrome proxies whose row in the table of [Browser Chrome Proxies](#browser-chrome-proxies) (ECP-7) names a worker event.
 
 [`check-capture-surface.js`](../../../../scripts/check-capture-surface.js) holds the extension's `document`, `window` and `chrome.*` listeners, and those on the drag source, to the list above and to that table, in both directions. The `chrome.*` listeners that capture nothing are on a list of its own, and its header states its limits.
 
