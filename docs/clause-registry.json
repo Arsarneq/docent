@@ -644,6 +644,7 @@
       "test-cases": [
         "regression_702_a_dead_key_is_a_key_unless_a_character_follows_it_into_the_field",
         "regression_789_a_dead_key_pressed_before_the_timer_of_the_key_before_it_waits_for_the_key_behind_it",
+        "regression_789_a_dead_key_pressed_before_the_timer_of_the_key_before_it_is_text_with_the_character_key_behind_it",
         "regression_773_a_dead_key_behind_a_dead_key_that_is_a_key_is_a_key_whatever_the_browser_enters",
         "a_dead_key_pressed_twice_with_nothing_between_is_the_text_the_browser_enters",
         "a_dead_key_and_enter_in_a_password_field_write_no_key_for_the_dead_key",
