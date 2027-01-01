@@ -17,6 +17,8 @@ What the app writes to stdout and stderr goes to `app.log` in the test's results
 
 ## What the suite covers
 
+The first table is exactly the spec files: every spec or test file Playwright's default discovery finds under `specs/`, at any depth. A new one joins it in the same change that adds it, and a CI lint holds the two in agreement.
+
 <!-- prettier-ignore -->
 | Spec | Covers |
 | --- | --- |

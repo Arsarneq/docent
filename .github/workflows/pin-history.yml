@@ -21,9 +21,8 @@ jobs:
   pin-history:
     # A ceiling, not a budget. The job is one checkout, one Node setup, and
     # the probe — one repository lookup per upstream plus one compare per
-    # distinct pin, which took seconds from a developer host. This workflow
-    # has no runs on `main` to measure yet, so the bound rests on that one
-    # local run and sits far above it; the probe step carries its own bound
+    # distinct pin. Its weekly runs on `main` have taken under half a minute each,
+    # and the bound sits far above that; the probe step carries its own bound
     # below this one.
     timeout-minutes: 10
     runs-on: ubuntu-latest

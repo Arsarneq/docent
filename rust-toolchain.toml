@@ -1,0 +1,5 @@
+# How this version is raised: docs/guides/ci.md, The Rust version is pinned.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

@@ -15,8 +15,10 @@
  *       discovery rule its entry registers below, which mirrors whatever
  *       actually selects that suite's tests here. Selection is the line, not
  *       execution — a selected test that some CI run then skips is still a
- *       member. An entry opted into the row shape (`rowShape`) is also held
- *       to how its tables are written: compact lines (see auditRowShape).
+ *       member. Every inventory table is also held to how it is written:
+ *       compact lines (see auditRowShape). The test index's table of suites is
+ *       held to the registry: one row for each registered page, showing and
+ *       linking exactly that page's folders (see auditSuiteIndex).
  *   (b) coverage lists — every entry of the registered hand-maintained
  *       `TRACKED_FILES` lists (the extension e2e and desktop integration
  *       coverage plumbing) identifies one tracked source file: the path the
@@ -144,7 +146,9 @@
  * surface, or none of it, would pass forever.
  *
  * What this check deliberately cannot see: whether a row's DESCRIPTION is still
- * true (it compares names, never prose); a script loaded through a computed
+ * true (it compares names, never prose); of the test index's table of suites,
+ * the Layer and How to run cells and the label of the Suite link are not held;
+ * a script loaded through a computed
  * `import()` (the one in the extension targets a synced `shared/` file); and a
  * coverage list that exists but is named in TRACKED_LISTS below by no entry is
  * outside this gate until it is registered there, which a new list's change
@@ -159,7 +163,8 @@
  * leaves a named remainder open too, because no admission test here states it:
  * which cargo-run and browser-driven suites must be registered (their
  * membership rules are held above, their registration is hand-held — the corpus
- * spec tree is the live example of a Playwright suite in no entry); the
+ * spec tree is the live example of a Playwright suite in no entry; a page with
+ * a row in the table of suites must have an entry); the
  * `node --test` invocations that reach the runner from somewhere other than an
  * admitted manifest script, namely the workflow's own inline steps and the
  * mutation configurations' per-file lists — those lists' ENTRIES are held for
@@ -172,7 +177,7 @@
  * readers, the JavaScript tokenizer and the blanked views it renders, the two
  * Rust views beside them — comments stripped, and string contents blanked — the
  * object-literal walk and the switch-case collector, the literal-to-pattern
- * escape, the set-diff and duplicate reporters, the report block, and the one
+ * escape, the link-URL-to-path reader, the set-diff and duplicate reporters, the report block, and the one
  * tracked-file population read. Anything exported here is therefore
  * load-bearing well beyond this check — the sibling check scripts and the
  * suites import from it — so a change to an exported reader's behaviour or
@@ -277,6 +282,29 @@ export function normalizePath(path) {
 }
 
 /**
+ * A link URL written in a file, as the repo-relative path it names: resolved
+ * from the file's directory, its anchor, query and closing slash dropped. Null
+ * for an external scheme, for a URL that names no path, such as a bare
+ * anchor, and for a path that climbs out of the repository.
+ * @param {string} fromFile repo-relative posix path of the file holding the link
+ * @param {string} url the link URL as written
+ * @returns {string | null}
+ */
+export function linkTarget(fromFile, url) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
+  const path = url.split('#')[0].split('?')[0];
+  if (!path) return null;
+  const joined = `${dirname(fromFile)}/${path}`;
+  let depth = 0;
+  for (const segment of joined.split('/')) {
+    if (segment === '..') depth -= 1;
+    else if (segment !== '' && segment !== '.') depth += 1;
+    if (depth < 0) return null;
+  }
+  return normalizePath(joined);
+}
+
+/**
  * The anchored pattern a basename glob selects: `*` stands for any run of
  * characters within one path segment, so a glob written for the top of a
  * directory never reaches a file one level deeper. Only `*` is modelled —
@@ -346,9 +374,11 @@ export const registered = (entry) =>
  * {@link selectsFor}), so what the check demands a row for is what gets
  * selected, and the registration closure reads the same descriptor against the
  * invocation itself. A member is named in the table by its path from `dir`.
- * An entry carrying `rowShape` also holds how its tables are written (see
- * {@link auditRowShape}). The length of a Covers cell is held by no entry:
- * {@link coversGrowth} lists the cells that grew.
+ * `alsoIn` names the folders a page's suite has tests in beside `dir`, outside
+ * what the entry enumerates, for the table of suites (see
+ * {@link auditSuiteIndex}). Every entry's tables are held to how they are
+ * written (see {@link auditRowShape}). The length of a Covers cell is held by
+ * no entry: {@link coversGrowth} lists the cells that grew.
  */
 export const DOC_INVENTORIES = [
   registered({
@@ -359,10 +389,19 @@ export const DOC_INVENTORIES = [
     discovery: { runner: RUNNERS.playwright, workdir: 'packages/extension/tests/e2e' },
   }),
   registered({
+    doc: 'docs/test/e2e/desktop.md',
+    section: 'What the suite covers',
+    header: ['Spec', 'Covers'],
+    dir: 'packages/desktop/tests/e2e/specs',
+    discovery: { runner: RUNNERS.playwright, workdir: 'packages/desktop/tests/e2e' },
+  }),
+  registered({
     doc: 'docs/test/desktop-rust.md',
     section: 'Suite layout',
     header: ['Test file', 'Covers'],
     dir: 'packages/desktop/src-tauri/tests',
+    // The in-module tests, which the cargo discovery does not select.
+    alsoIn: ['packages/desktop/src-tauri/src'],
     discovery: {
       runner: RUNNERS.cargo,
       workflow: '.github/workflows/test.yml',
@@ -384,7 +423,6 @@ export const DOC_INVENTORIES = [
     header: ['Test file', 'Covers'],
     dir: 'packages/shared/tests/unit',
     discovery: { runner: RUNNERS.node, pattern: '*.test.js' },
-    rowShape: true,
   }),
   registered({
     doc: 'docs/test/unit.md',
@@ -392,7 +430,6 @@ export const DOC_INVENTORIES = [
     header: ['Test file', 'Covers'],
     dir: 'packages/desktop/tests/unit',
     discovery: { runner: RUNNERS.node, pattern: '*.test.js' },
-    rowShape: true,
   }),
   registered({
     doc: 'docs/test/unit.md',
@@ -400,9 +437,15 @@ export const DOC_INVENTORIES = [
     header: ['Test file', 'Covers'],
     dir: 'packages/extension/tests/unit',
     discovery: { runner: RUNNERS.node, pattern: '*.test.js' },
-    rowShape: true,
   }),
 ];
+
+/** The table of suites of the test index, as {@link auditSuiteIndex} reads it. */
+export const SUITE_INDEX = {
+  doc: 'docs/test/README.md',
+  section: 'The suites',
+  header: ['Suite', 'Layer', 'Tests in', 'How to run'],
+};
 
 /**
  * Why a synced `shared/` copy is not a list entry or an `excluded` file: stated
@@ -2007,7 +2050,7 @@ export function identifiesSameFile(match, path) {
 /* ── The row shape ───────────────────────────────────────────────────────── */
 
 /**
- * How an opted-in inventory's tables are written, so a row edit stays a
+ * How an inventory's tables are written, so a row edit stays a
  * one-line diff: every table line is in the compact form — its cells rebuilt
  * `| a | b |`, the delimiter's cells exactly `---`. One verdict per line that
  * is not.
@@ -2438,7 +2481,7 @@ export function auditInventories({
         documented.add(name);
       }
     }
-    if (inventory.rowShape) result.rowShape.push(...auditRowShape(inventory, tables));
+    result.rowShape.push(...auditRowShape(inventory, tables));
     // The suite is the tracked files under `dir` its registered rule selects,
     // so the fixtures and configs beside them are helpers, not suite members.
     const prefix = `${dir}/`;
@@ -2565,6 +2608,101 @@ export function auditInventories({
     }
   }
 
+  return result;
+}
+
+/* ── The table of suites ─────────────────────────────────────────────────── */
+
+/**
+ * The test index's table of suites against the registry: each registered page
+ * has one row, whose "Suite" cell is one link to it and whose "Tests in" cell
+ * is its folders as links, each showing the path it opens. A page's folders are
+ * its entries' `dir` and `alsoIn`; an `alsoIn` folder must hold a tracked file.
+ * @param {object} opts
+ * @param {string[]} opts.files all git-tracked repo-relative paths
+ * @param {(f: string) => (string | null)} opts.readFile content reader (null if unreadable)
+ * @param {typeof DOC_INVENTORIES} [opts.inventories]
+ * @param {typeof SUITE_INDEX} [opts.index]
+ * @returns {{ suiteIndex: string[] }}
+ */
+export function auditSuiteIndex({
+  files,
+  readFile,
+  inventories = DOC_INVENTORIES,
+  index = SUITE_INDEX,
+}) {
+  const result = { suiteIndex: [] };
+  const report = (text) => result.suiteIndex.push(`${index.doc}: ${text}`);
+  const content = readFile(index.doc);
+  if (content == null) {
+    report('the test index could not be read');
+    return result;
+  }
+  const { section, header } = index;
+  const { tables, matches } = selectTablesByHeader(content, { section, header });
+  if (matches !== 1) {
+    report(
+      `expected one table under "## ${section}" headed ${header.join(' | ')}, found ${matches}`,
+    );
+    return result;
+  }
+
+  const folders = new Map();
+  for (const { doc, dir, alsoIn = [] } of inventories) {
+    if (!folders.has(doc)) folders.set(doc, new Set());
+    for (const folder of [dir, ...alsoIn]) folders.get(doc).add(folder);
+    for (const folder of alsoIn) {
+      if (!files.some((f) => f.startsWith(`${folder}/`))) {
+        report(`the entry of ${doc} declares \`${folder}\`, which holds no tracked file`);
+      }
+    }
+  }
+
+  const inline = (cell) => unified().use(remarkParse).parse(cell).children[0]?.children ?? [];
+  const suiteColumn = resolveColumn(tables[0], 'Suite');
+  const testsColumn = resolveColumn(tables[0], 'Tests in');
+  const pages = [];
+  for (const row of tables[0].rows) {
+    const suite = inline(row[suiteColumn] ?? '');
+    if (suite.length !== 1 || suite[0].type !== 'link') {
+      report(`the "Suite" cell "${row[suiteColumn]}" is not exactly one link to a page`);
+      continue;
+    }
+    const page = linkTarget(index.doc, suite[0].url);
+    if (!folders.has(page)) {
+      report(`a row links ${page ?? suite[0].url}, a page no entry registers`);
+      continue;
+    }
+    pages.push(page);
+
+    const linked = [];
+    let other = false;
+    for (const node of inline(row[testsColumn] ?? '')) {
+      if (node.type === 'text' && /^[\s,]*$/.test(node.value)) continue;
+      const label = node.type === 'link' && node.children.length === 1 && node.children[0];
+      if (!label || label.type !== 'inlineCode') {
+        other = true;
+        continue;
+      }
+      const target = linkTarget(index.doc, node.url);
+      if (normalizePath(label.value) !== target) {
+        report(`the row of ${page} shows \`${label.value}\` and links \`${target ?? node.url}\``);
+      }
+      if (target !== null) linked.push(target);
+    }
+    if (other) report(`the "Tests in" cell of ${page} holds more than folder links and commas`);
+    const own = [...folders.get(page)];
+    result.suiteIndex.push(
+      ...missingFrom(own, linked, `is a folder of ${page} and is not linked in its row`),
+      ...missingFrom(linked, own, `is linked in the row of ${page} and is not registered for it`),
+      ...duplicatesIn(linked, `the "Tests in" cell of ${page}`),
+    );
+  }
+
+  for (const page of folders.keys()) {
+    if (!pages.includes(page)) report(`${page} has no row`);
+  }
+  result.suiteIndex.push(...duplicatesIn(pages, 'the "Suite" column'));
   return result;
 }
 
@@ -4941,10 +5079,17 @@ const PROBLEM_BLOCKS = {
       `give both halves of the entry the same file — the URL the suite matches and the\n` +
       `  source it converts against are one file, and a split entry silently collects nothing.`,
   },
+  suiteIndex: {
+    heading: (n) => `${n} fault(s) in the test index's table of suites`,
+    fix:
+      `give each page DOC_INVENTORIES registers one row in that table: "Suite" one link to\n` +
+      `  the page, "Tests in" one link for each of its folders (the entry's dir and alsoIn),\n` +
+      `  each once and showing the path it opens, and only commas or spaces between them.`,
+  },
   rowShape: {
     heading: (n) => `${n} inventory line(s) break the row shape`,
     fix:
-      `keep each opted-in inventory table compact under its prettier-ignore marker — "| a | b |"\n` +
+      `keep each inventory table compact under its prettier-ignore marker — "| a | b |"\n` +
       `  rows and a "| --- | --- |" delimiter, so a row edit is a one-line diff.`,
   },
   undescribed: {
@@ -5224,7 +5369,7 @@ export function duplicateSurfaceProblems(surfaces, entries) {
 
 /* c8 ignore start — the CLI wrapper reads the tracked-file list from git and the
  * inventory sources from disk, then prints; the parsing and audit logic it
- * delegates to (parseTables, readListEntries, auditInventories,
+ * delegates to (parseTables, readListEntries, auditInventories, auditSuiteIndex,
  * auditRegistrationClosure, formatProblems, coversGrowth, formatGrowth,
  * growthSummary) is unit-tested. Given a base ref as its one argument, it
  * first prints the Covers cells that grew since the merge base with it, and in
@@ -5244,6 +5389,7 @@ function run(baseRef) {
   const membership = auditKillSetMembership({ files, readFile });
   const problems = [
     ...formatProblems(auditInventories({ files, readFile })),
+    ...formatProblems(auditSuiteIndex({ files, readFile })),
     ...formatProblems(auditRegistrationClosure({ files, readFile })),
     ...formatProblems(auditMutationKillSets({ files, readFile })),
     ...formatProblems(membership),
@@ -5279,7 +5425,8 @@ function run(baseRef) {
   const jsConfigs = files.filter((f) => jsPattern.test(f)).length;
   console.log(
     `✓ test inventories current: ${DOC_INVENTORIES.length} registered suite(s) across ` +
-      `${documents} document(s) enumerate their suites exactly, ${TRACKED_LISTS.length} coverage ` +
+      `${documents} document(s) enumerate their suites exactly, the table of suites in ` +
+      `${SUITE_INDEX.doc} shows each with its folders, ${TRACKED_LISTS.length} coverage ` +
       `list(s) identify tracked sources and hold every script their suite loads, ${globbed} node-test suite(s) are each run by an ` +
       `admitted manifest script, ${admitted} cargo suite(s) hide no test binary from CI in ` +
       `their tree or their crate manifest, and the kill sets of ${jsConfigs} discovered ` +

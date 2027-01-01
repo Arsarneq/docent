@@ -251,7 +251,7 @@ export const ALLOWLIST = new Map([
   ],
   [
     'SC-3\tscripts/check-test-inventory.js',
-    'the shared tokenizer scripts/check-adapter-surface.js reads each adapter through, cited for where that reading is stated; that check imports from it only shared readers — the tokenizer and the object-literal walk, the set-diff and surface guards and the report block, the fence model and the path normalizer its enumeration leg reads the seam document through, and the tracked-file population reader its adapter derivation runs over — so the verification stays with the adapter check, held by the shared-core doc that governs it',
+    'the shared tokenizer scripts/check-adapter-surface.js reads each adapter through, cited for where that reading is stated; that check imports from it only shared readers — the tokenizer and the object-literal walk, the set-diff and surface guards and the report block, the fence model and the link reader its enumeration leg reads the seam document through, and the tracked-file population reader its adapter derivation runs over — so the verification stays with the adapter check, held by the shared-core doc that governs it',
   ],
   // Class 4 — a cited governing doc outside class 3. Edited, it takes its own
   // disposition line alone; the entry's reason names the check that holds the

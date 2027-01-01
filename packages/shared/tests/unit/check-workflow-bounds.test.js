@@ -985,28 +985,16 @@ describe('key families leg', () => {
 
 /**
  * A workflow whose one job measures coverage over a cargo tree it restores:
- * a toolchain step, a restore/save split, and a `cargo llvm-cov` run. Each part
+ * the Rust install, a restore/save split, and a `cargo llvm-cov` run. Each part
  * a case varies is a parameter; the defaults are the keyed shape the leg admits.
  */
-const TOOLCHAIN_SEGMENT = '${{ steps.toolchain.outputs.cachekey }}';
+const TOOLCHAIN_SEGMENT = "${{ hashFiles('rust-toolchain.toml') }}";
 const coverageWorkflow = ({
   family = `\${{ runner.os }}-cargo-measure-${TOOLCHAIN_SEGMENT}-`,
   restoreKeys = [family],
-  toolchainId = 'toolchain',
   run = 'cargo llvm-cov --lcov --output-path coverage.lcov',
   paths = ['~/.cargo/registry', '~/.cargo/git', 'crate/target'],
-  toolchainUses = 'dtolnay/rust-toolchain',
-  toolchainIf = null,
-  toolchainAfterRestore = false,
 } = {}) => {
-  const toolchain = [
-    '      - name: Install Rust toolchain',
-    ...(toolchainId === null ? [] : [`        id: ${toolchainId}`]),
-    ...(toolchainIf === null ? [] : [`        if: ${toolchainIf}`]),
-    `        uses: ${toolchainUses}${SHA}`,
-    '        with:',
-    '          toolchain: stable',
-  ];
   return [
     'name: Coverage',
     '',
@@ -1015,7 +1003,8 @@ const coverageWorkflow = ({
     '    timeout-minutes: 30',
     '    runs-on: windows-latest',
     '    steps:',
-    ...(toolchainAfterRestore ? [] : toolchain),
+    '      - name: Install Rust',
+    '        uses: ./.github/actions/setup-rust',
     '      - name: Restore',
     '        id: measure-cache',
     `        uses: actions/cache/restore${SHA}`,
@@ -1026,7 +1015,6 @@ const coverageWorkflow = ({
     ...(restoreKeys.length === 0
       ? []
       : ['          restore-keys: |', ...restoreKeys.map((key) => `            ${key}`)]),
-    ...(toolchainAfterRestore ? toolchain : []),
     '      - name: Measure',
     `        run: ${run}`,
     '      - name: Save',
@@ -1063,7 +1051,7 @@ describe('toolchain-keyed coverage trees', () => {
       /job `measure` runs `cargo llvm-cov` over the restored path `crate\/target`/,
     );
     assert.match(problems[0], /family `\$\{\{ runner\.os \}\}-cargo-measure-` names no toolchain/);
-    assert.match(problems[0], /with `\$\{\{ steps\.toolchain\.outputs\.cachekey \}\}`$/);
+    assert.ok(problems[0].endsWith("with `${{ hashFiles('rust-toolchain.toml') }}`"), problems[0]);
   });
 
   it('regression_700_reds_a_fallback_that_drops_the_toolchain_segment', () => {
@@ -1081,24 +1069,19 @@ describe('toolchain-keyed coverage trees', () => {
     assert.deepEqual(toolchainAudit({ restoreKeys: [] }), []);
   });
 
-  it('reds a segment naming a step that is not the job’s toolchain step', () => {
-    const problems = toolchainAudit({ toolchainId: 'rust' });
-    assert.equal(problems.length, 1);
-    assert.match(problems[0], /keys on `steps\.toolchain\.outputs\.cachekey`/);
-    assert.match(problems[0], /no `dtolnay\/rust-toolchain` step with the id `toolchain`/);
-  });
-
-  it('reds a segment whose step is not the toolchain action, runs after the restore, or may be skipped', () => {
-    // Each leaves the output unwritten when the key is read, so the key would
-    // be `...-measure--<hash>` and its fallback would reach every toolchain.
-    for (const options of [
-      { toolchainUses: 'actions/checkout' },
-      { toolchainAfterRestore: true },
-      { toolchainIf: "runner.os == 'Windows'" },
+  it('reds a family whose prefix hashes another file, or the version file among others', () => {
+    // Only the hash of the version file alone changes exactly when the Rust
+    // version does, so nothing else in the prefix names the toolchain.
+    for (const other of [
+      "${{ hashFiles('crate/Cargo.toml') }}",
+      "${{ hashFiles('crate/rust-toolchain.toml') }}",
+      "${{ hashFiles('rust-toolchain.toml', 'crate/Cargo.toml') }}",
+      '${{ steps.toolchain.outputs.cachekey }}',
     ]) {
-      const problems = toolchainAudit(options);
-      assert.equal(problems.length, 1, JSON.stringify(options));
-      assert.match(problems[0], /that runs unconditionally before its first cache step/);
+      const family = `\${{ runner.os }}-cargo-measure-${other}-`;
+      const problems = toolchainAudit({ family, restoreKeys: [family] });
+      assert.equal(problems.length, 1, other);
+      assert.match(problems[0], /names no toolchain/, other);
     }
   });
 
@@ -1119,17 +1102,6 @@ describe('toolchain-keyed coverage trees', () => {
     const problems = toolchainAudit({ ...bare, paths: ['crate/target/llvm-cov-target'] });
     assert.equal(problems.length, 1);
     assert.match(problems[0], /the restored path `crate\/target\/llvm-cov-target`/);
-  });
-
-  it('reds a coverage job with no toolchain step id to key on', () => {
-    const problems = toolchainAudit({
-      family: '${{ runner.os }}-cargo-measure-',
-      restoreKeys: [],
-      toolchainId: null,
-    });
-    assert.equal(problems.length, 1);
-    assert.match(problems[0], /names no toolchain/);
-    assert.match(problems[0], /give the job's `dtolnay\/rust-toolchain` step an id/);
   });
 
   it('leaves alone a job that measures nothing, and a coverage job caching no target tree', () => {

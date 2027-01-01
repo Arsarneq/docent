@@ -73,7 +73,7 @@ function ifFrom(flags) {
 function defaultFilters() {
   return {
     extension: ['packages/extension/**'],
-    desktop: ['packages/desktop/**'],
+    desktop: ['packages/desktop/**', 'rust-toolchain.toml'],
     shared: ['packages/shared/**'],
     schema: ['schemas/**'],
     referenceServer: ['reference-implementations/**'],
@@ -437,6 +437,25 @@ describe('evaluateContract — invariant 4 (.github/actions in ciCore)', () => {
     const base = makeWorkflow({ filters: { ciCore: [...list] } });
     assert.deepEqual(evaluateContract({ ...base, ciCoreGlobs: list }), [
       'ciCore must include `.github/actions/**` (composite actions are used everywhere)',
+    ]);
+  });
+});
+
+describe('evaluateContract — invariant 13 (the Rust version file on the desktop flag)', () => {
+  it('fires when the desktop flag does not name rust-toolchain.toml', () => {
+    assert.deepEqual(evaluate({ filters: { desktop: ['packages/desktop/**'] } }), [
+      'desktop must include `rust-toolchain.toml` (a new Rust version must run the jobs that compile the desktop app)',
+    ]);
+  });
+
+  it('fires when the entry is stated for a folder below the root', () => {
+    const entry = 'packages/desktop/src-tauri/rust-toolchain.toml';
+    const problems = evaluate({
+      filters: { desktop: ['packages/desktop/**', entry] },
+      isTracked: (path) => FIXTURE_FILES.has(path) || path === entry,
+    });
+    assert.deepEqual(problems, [
+      'desktop must include `rust-toolchain.toml` (a new Rust version must run the jobs that compile the desktop app)',
     ]);
   });
 });

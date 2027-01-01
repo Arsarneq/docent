@@ -543,6 +543,5 @@ describe('real-tree lock', () => {
     });
     assert.ok(refCount > 0, 'the committed tree states SHA-pinned references');
     assert.ok(upstreams.has('actions/checkout'), [...upstreams.keys()].join(', '));
-    assert.ok(upstreams.has('dtolnay/rust-toolchain'), [...upstreams.keys()].join(', '));
   });
 });
