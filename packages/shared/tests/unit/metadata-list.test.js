@@ -43,17 +43,6 @@ class FakeElement extends EventTarget {
 let page;
 let list;
 
-beforeEach(() => {
-  page = new EventTarget();
-  page.defaultView = new EventTarget();
-  page.createElement = (tag) => new FakeElement(page, tag);
-  page.activeElement = null;
-  list = page.createElement('div');
-});
-
-// A save draws what waited after its own turn: each test ends once that is done.
-afterEach(() => settled());
-
 const inputs = (row) => [row.querySelector('.metadata-key'), row.querySelector('.metadata-value')];
 const shown = () => list.children.map((row) => inputs(row).map((input) => input.value));
 
@@ -88,6 +77,17 @@ function save(stored) {
 }
 
 describe('the metadata list', () => {
+  beforeEach(() => {
+    page = new EventTarget();
+    page.defaultView = new EventTarget();
+    page.createElement = (tag) => new FakeElement(page, tag);
+    page.activeElement = null;
+    list = page.createElement('div');
+  });
+
+  // A save draws what waited after its own turn: each test ends once that is done.
+  afterEach(() => settled());
+
   test('draws a row for each entry, with a named remove button', () => {
     drawMetadataList(list, 'p1', { env: 'staging', tag: ['a', 'b'] });
     assert.deepEqual(shown(), [
