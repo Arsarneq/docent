@@ -31,6 +31,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import http from 'http';
 import { INJECT_TO_READY_BOUND } from '../../../lib/capture-timing.js';
+import { waitForWorkerStart } from '../helpers/extension-started.js';
 import { installReadyProbe, waitForFrameReady } from '../helpers/frame-ready.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -81,6 +82,7 @@ const test = base.extend({
     if (context.serviceWorkers().length > 0) sw = context.serviceWorkers()[0];
     else sw = await context.waitForEvent('serviceworker');
     await installReadyProbe(sw);
+    await waitForWorkerStart(sw);
     await use(sw);
   },
 });
