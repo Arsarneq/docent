@@ -1218,8 +1218,8 @@
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/e2e.md"]
     },
     {
-      "path": "packages/extension/tests/e2e/{package.json,package-lock.json,.gitignore}",
-      "reason": "The end-to-end harness root: the manifest and lockfile behind the run command, and the ignore file keeping the run's outputs out of the tree.",
+      "path": "packages/extension/tests/e2e/{package.json,package-lock.json,.gitignore,.npmrc}",
+      "reason": "The end-to-end harness root: the manifest, lockfile and npm settings behind the run command, and the ignore file keeping the run's outputs out of the tree.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
