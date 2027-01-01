@@ -377,6 +377,11 @@
       "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
     },
     {
+      "path": "packages/shared/tests/unit/corpus-port-reserved.test.js",
+      "reason": "Unit test of the suite workflow's step that reserves the corpus page server's port: it holds .github/workflows/test.yml to what the corpus page's Run surface states.",
+      "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/unit.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/setup-rust.test.js",
       "reason": "Unit test of the composite action that installs Rust in CI: it holds the action's script to what the CI guide states about the pinned Rust version.",
       "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
