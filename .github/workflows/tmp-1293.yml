@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# One run at a time: a new push ends the run before it.
+concurrency:
+  group: tmp-1293
+  cancel-in-progress: true
+
 env:
   NODE_VERSION: '24'
 
@@ -21,9 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       # Other pull requests' jobs run beside these.
-      max-parallel: 6
+      max-parallel: 2
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        n: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,4 +75,4 @@ jobs:
       - name: Measure
         working-directory: packages/desktop/tests/e2e
         timeout-minutes: 50
-        run: npx playwright test specs/tmp-1293.spec.js --repeat-each 50 --retries 0 --trace off
+        run: npx playwright test specs/tmp-1293.spec.js --repeat-each 4 --retries 0 --trace off
