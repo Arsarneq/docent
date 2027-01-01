@@ -779,17 +779,18 @@ describe('auditInventories — the row shape of an inventory', () => {
     assertOneRowShape(result, /delimiter line is not in the compact form.*\| --- \| --- \|/);
   });
 
-  it('reds a padded table whatever its entry states', () => {
-    const lines = [
-      '## Unit',
-      '',
-      '| Test file   | Covers        |',
-      '| ----------- | ------------- |',
-      '| `b.test.js` | The b module. |',
-      '',
-    ];
-    const result = auditShape(lines, ['tests/unit/b.test.js']);
-    assert.equal(result.rowShape.length, 2, JSON.stringify(result.rowShape));
+  it('reds a padded table under every registered entry', () => {
+    for (const { doc, section, header, dir } of DOC_INVENTORIES) {
+      const padded = `## ${section}\n\n| ${header.join('  | ')} |\n| --- | --- |\n`;
+      const entry = DOC_INVENTORIES.find((i) => i.dir === dir);
+      const result = auditInventories({
+        files: [],
+        readFile: () => padded,
+        inventories: [entry],
+        lists: [],
+      });
+      assert.equal(result.rowShape.length, 1, `${doc} "## ${section}" is held`);
+    }
   });
 
   it('passes a cell holding an escaped pipe', () => {
@@ -5963,6 +5964,11 @@ describe('linkTarget — a link URL written in a file, as a repo-relative path',
     assert.equal(linkTarget('README.md', 'a.md?plain=1'), 'a.md');
   });
 
+  it('names nothing for a path that leaves the repository', () => {
+    assert.equal(linkTarget('README.md', '../docs/a.md'), null);
+    assert.equal(linkTarget('docs/test/README.md', '../../../a.md'), null);
+  });
+
   it('names nothing for an external scheme or a bare anchor', () => {
     for (const url of ['https://example.com/a.md', 'mailto:a@example.com', '#run', '']) {
       assert.equal(linkTarget('docs/test/README.md', url), null, url);
@@ -6044,6 +6050,23 @@ describe('the table of suites — each registered page, with its folders', () =>
   it('reds a folder link that shows another path than it opens', () => {
     const bad = row('[B](sub/b.md)', '[`pkg/a/tests/`](../../pkg/b/tests/)');
     assertOne(audit(page(table([A, bad]))), /shows `pkg\/a\/tests\/` and links `pkg\/b\/tests`/);
+  });
+
+  it('names the address of a folder link that leads out of the tree', () => {
+    const url = 'https://example.com/pkg/b/tests/';
+    const bad = row('[B](sub/b.md)', `[\`pkg/b/tests/\`](${url})`);
+    const { suiteIndex } = audit(page(table([A, bad])));
+    assert.ok(
+      suiteIndex.some((v) => v.includes(url)),
+      JSON.stringify(suiteIndex),
+    );
+    assert.ok(!suiteIndex.some((v) => v.includes('null')), JSON.stringify(suiteIndex));
+  });
+
+  it('reds a folder linked twice in one row', () => {
+    const twice = `${folder('pkg/b/tests')}, ${folder('pkg/b/tests')}`;
+    const bad = row('[B](sub/b.md)', twice);
+    assertOne(audit(page(table([A, bad]))), /`pkg\/b\/tests`.*more than once/);
   });
 
   it('reds a folder of the page that its row leaves out', () => {

@@ -177,7 +177,7 @@
  * readers, the JavaScript tokenizer and the blanked views it renders, the two
  * Rust views beside them — comments stripped, and string contents blanked — the
  * object-literal walk and the switch-case collector, the literal-to-pattern
- * escape, the set-diff and duplicate reporters, the report block, and the one
+ * escape, the link-URL-to-path reader, the set-diff and duplicate reporters, the report block, and the one
  * tracked-file population read. Anything exported here is therefore
  * load-bearing well beyond this check — the sibling check scripts and the
  * suites import from it — so a change to an exported reader's behaviour or
@@ -284,8 +284,8 @@ export function normalizePath(path) {
 /**
  * A link URL written in a file, as the repo-relative path it names: resolved
  * from the file's directory, its anchor, query and closing slash dropped. Null
- * for an external scheme and for a URL that names no path, such as a bare
- * anchor.
+ * for an external scheme, for a URL that names no path, such as a bare
+ * anchor, and for a path that climbs out of the repository.
  * @param {string} fromFile repo-relative posix path of the file holding the link
  * @param {string} url the link URL as written
  * @returns {string | null}
@@ -294,7 +294,14 @@ export function linkTarget(fromFile, url) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
   const path = url.split('#')[0].split('?')[0];
   if (!path) return null;
-  return normalizePath(`${dirname(fromFile)}/${path}`);
+  const joined = `${dirname(fromFile)}/${path}`;
+  let depth = 0;
+  for (const segment of joined.split('/')) {
+    if (segment === '..') depth -= 1;
+    else if (segment !== '' && segment !== '.') depth += 1;
+    if (depth < 0) return null;
+  }
+  return normalizePath(joined);
 }
 
 /**
@@ -2604,7 +2611,7 @@ export function auditInventories({
   return result;
 }
 
-/* ── The registration closure ────────────────────────────────────────────── */
+/* ── The table of suites ─────────────────────────────────────────────────── */
 
 /**
  * The test index's table of suites against the registry: each registered page
@@ -2679,15 +2686,16 @@ export function auditSuiteIndex({
       }
       const target = linkTarget(index.doc, node.url);
       if (normalizePath(label.value) !== target) {
-        report(`the row of ${page} shows \`${label.value}\` and links \`${target}\``);
+        report(`the row of ${page} shows \`${label.value}\` and links \`${target ?? node.url}\``);
       }
-      linked.push(target);
+      if (target !== null) linked.push(target);
     }
     if (other) report(`the "Tests in" cell of ${page} holds more than folder links and commas`);
     const own = [...folders.get(page)];
     result.suiteIndex.push(
       ...missingFrom(own, linked, `is a folder of ${page} and is not linked in its row`),
       ...missingFrom(linked, own, `is linked in the row of ${page} and is not registered for it`),
+      ...duplicatesIn(linked, `the "Tests in" cell of ${page}`),
     );
   }
 
@@ -2697,6 +2705,8 @@ export function auditSuiteIndex({
   result.suiteIndex.push(...duplicatesIn(pages, 'the "Suite" column'));
   return result;
 }
+
+/* ── The registration closure ────────────────────────────────────────────── */
 
 /**
  * The manifests the registration closure reads: the root `package.json` plus
@@ -5074,7 +5084,7 @@ const PROBLEM_BLOCKS = {
     fix:
       `give each page DOC_INVENTORIES registers one row in that table: "Suite" one link to\n` +
       `  the page, "Tests in" one link for each of its folders (the entry's dir and alsoIn),\n` +
-      `  each showing the path it opens, with commas between them and nothing else.`,
+      `  each once and showing the path it opens, and only commas or spaces between them.`,
   },
   rowShape: {
     heading: (n) => `${n} inventory line(s) break the row shape`,
