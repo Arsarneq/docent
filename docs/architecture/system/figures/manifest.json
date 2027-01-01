@@ -1,11 +1,11 @@
 {
   "tool": "likec4@1.62.0",
-  "sources": "4ae197fdd5571c971348b0190ec736ec2508c4bda5b2c2590e2bfb03352d2ab2",
+  "sources": "58ccc0f029ab5999b3020ea56c39bd4497611618155f8a05683474b63988741b",
   "pictures": {
     "context.png": "def013dfc3f3b2fa95851b7511f901cafa29e4046a6814c95f54f929f3c9d24d",
     "desktop.png": "ff7e06ea6f21f762f2fec33520275d91d02487fb3d67279b88dc1ba23c571644",
     "desktopStep.png": "33cea01ef3296eaf56f74dc1a9bb30efb53718475d852b590db3296b5cd87147",
-    "extension.png": "73880f39cb2216c70e95816db634be66e6c26553426992045304341daeb864b2",
+    "extension.png": "d51167d6fb2a5e73ccf071bb9aee5c3b3cf6ef7c4bbc26840d5d0ba52a05a977",
     "extensionStep.png": "7a2dcfbeda5f51295d6d4b863e1e7c6bac0c7ce789515a2d6c4741e9e7f1f9d8",
     "syncCycle.png": "ab16a265ba42258ce969c8395aa9775d9f382f5e80fe058173eeefaccd62332a"
   }

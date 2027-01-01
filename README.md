@@ -128,6 +128,7 @@ Contributions are welcome. Start with the **[contributing guide](.github/CONTRIB
 
 Project references:
 
+- [Architecture overview](docs/architecture/system/overview.md): the parts of each platform, the state and the flows, with a reading order for a developer new to Docent
 - [Documentation index](docs/README.md): the docs map by area (requirements, architecture, technical specs, the sync API, verification, tests, the end-user guides, and contributor guides)
 - [Contributing guide](.github/CONTRIBUTING.md): setup, structure, conventions, testing, PRs
 - [Code of Conduct](.github/CODE_OF_CONDUCT.md): the Contributor Covenant we follow

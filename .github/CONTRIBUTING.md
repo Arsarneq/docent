@@ -169,6 +169,8 @@ scripts/            Build, sync, and automation scripts
 LICENSES/           The licence texts REUSE.toml names
 ```
 
+The [architecture overview](../docs/architecture/system/overview.md) shows how these parts work together and where each piece of state lives, and gives a [reading order](../docs/architecture/system/overview.md#reading-order) for the other documents.
+
 Shared code lives in `packages/shared/`, and `npm run sync-shared` copies it into each platform package. After you edit shared code, re-run the sync before you load the extension or build the desktop app. A sync does more than copy: it also regenerates the per-platform import validators and reassembles both platforms' panel pages ([what a sync does](../docs/architecture/system/shared-core.md#what-a-sync-does)).
 
 Each panel page (`index.html`) is assembled from the platform's `index.shell.html` and the single shared views fragment ([one fragment, two shells](../docs/architecture/system/shared-core.md#shared-views--one-fragment-two-shells)). The two assembled files are committed build output, so never hand-edit them. Edit the shell or the shared views source, re-run `npm run sync-shared`, and commit the two regenerated `index.html` files ([Shared Core §SC-2](../docs/architecture/system/shared-core.md#the-outputs-and-their-freshness)). CI fails when the committed copies are stale. The sync's other outputs are gitignored.
