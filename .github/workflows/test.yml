@@ -766,6 +766,23 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
+      # The corpus step below starts a page server on a fixed port, which a
+      # connection of the job's own can hold (the corpus page,
+      # docs/verification/scripted-truth-corpus.md, Run surface). A connection
+      # already open keeps its port, so this stands before the job installs or
+      # tests anything. What the runner already reserves stays reserved. Linux
+      # shows neighboring ports as one range, and the last check reads them so.
+      - name: Reserve the corpus page server's port
+        id: corpus-port
+        if: matrix.shard == 1
+        run: |
+          port="$(node --input-type=module -e "import { CORPUS_PORT } from './corpus/serve.js'; console.log(CORPUS_PORT);")"
+          setting=/proc/sys/net/ipv4/ip_local_reserved_ports
+          reserved="$(cat "$setting")"
+          sudo sysctl -w "net.ipv4.ip_local_reserved_ports=${reserved:+$reserved,}$port"
+          tr ',' '\n' < "$setting" | awk -F- -v p="$port" '$1 <= p && p <= $NF { found = 1 } END { exit !found }'
+          echo "port=$port" >> "$GITHUB_OUTPUT"
+
       - name: Install root dependencies
         run: npm ci
 
@@ -860,9 +877,18 @@ jobs:
       # structural vector hygiene locks run in the unit-tests job via test:shared.
       # One run produces all of them, so the first shard alone runs these steps.
       - name: Produce capture corpus + conformance vectors (extension)
+        id: corpus
         if: matrix.shard == 1
         working-directory: packages/extension/tests/e2e
         run: xvfb-run npx playwright test --config playwright.vectors.config.js
+
+      # An empty list says that nothing holds the port now. After a failure of
+      # another kind it can show the page server's own connections.
+      - name: Show what holds the corpus page server's port
+        if: failure() && steps.corpus.outcome == 'failure'
+        env:
+          PORT: ${{ steps.corpus-port.outputs.port }}
+        run: sudo ss -tanop "sport = :$PORT"
 
       - name: Corpus truth diff
         if: matrix.shard == 1

@@ -376,6 +376,11 @@
       "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
     },
     {
+      "path": "packages/shared/tests/unit/corpus-port-reserved.test.js",
+      "reason": "Unit test of the suite workflow's step that reserves the corpus page server's port: it holds .github/workflows/test.yml to what the corpus page's Run surface states.",
+      "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/unit.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/report-clause-doc-words.test.js",
       "reason": "Unit tests for the word report over the documents that hold clauses.",
       "governed-by": ["docs/test/unit.md"]
