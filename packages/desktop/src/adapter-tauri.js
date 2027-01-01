@@ -21,8 +21,8 @@
  * (shared/views/adapter.js), where the seam declares it.
  *
  * It starts and stops capture by `invoke` instead — directly through the
- * bridge, and through this file's `stopWithCompleteness` where a commit
- * flushes first or the panel leaves the recording — under the direct-invoke closure the application shell states
+ * bridge, and through this file's `stopWithCompleteness` for every stop of a
+ * running capture — under the direct-invoke closure the application shell states
  * (application-shell DSH-1); so the reorder-state reset in this file's `send`
  * arm runs for a caller that takes the seam route to capture start, and the
  * shipped panel loses nothing by taking the direct one, because both reorder
@@ -160,14 +160,12 @@ function _notifyPendingCount() {
 // every event is delivered immediately and spliced into the pending list by its
 // sequence_id, searching from the end because events mostly arrive in order.
 
-// The waiter bookkeeping behind the step-commit flush barrier (docent#298;
-// DCP-2 states the guarantee and what the sentinel is): `_barrierResolvers`
-// holds the waiter for an in-flight commit keyed by
-// barrier id; a sentinel that arrives before its waiter is registered is parked
-// in `_seenBarriers`. Every `stop_capture` now runs the barrier (the flush is
-// fused into stop), so a non-commit stop (re-record/cancel) emits a sentinel no
-// one waits for — a parked sentinel is therefore evicted after the wait window
-// so `_seenBarriers` cannot grow across a session.
+// The waiter bookkeeping behind the commit flush barrier (docent#298; DCP-2
+// states the guarantee and what the sentinel is): `_barrierResolvers` holds the
+// waiter of a stop or a commit keyed by barrier id; a sentinel that arrives
+// before its waiter is registered is parked in `_seenBarriers`. One that no
+// waiter takes (it came after its wait had ended, for example) is evicted after
+// the wait window, so `_seenBarriers` cannot grow across a session.
 const _BARRIER_SENTINEL_TIMEOUT_MS = 5000;
 // The live wait bound. Separate from the constant only so tests can shrink it
 // (via _testOnly.setBarrierWaitTimeout) and pin the timeout arm deterministically.
@@ -540,7 +538,7 @@ function _insertOrdered(action) {
 }
 
 // ─── Completeness Guarantee ───────────────────────────────────────────────────
-// The frontend half of the step-commit flush barrier (docent#298; desktop
+// The frontend half of the commit flush barrier (docent#298; desktop
 // capture-principles DCP-2 states the guarantee, and the capture pipeline's
 // commit flush barrier section why the wait is on the stream rather than on
 // the command). What lives here: wait for the
@@ -554,9 +552,9 @@ function _resolveBarrier(barrierId) {
     _barrierResolvers.delete(barrierId);
     resolve();
   } else {
-    // Arrived before the waiter registered — remember it, but evict after the
-    // wait window: a non-commit stop's sentinel has no waiter, so this bounds
-    // `_seenBarriers` instead of letting it accumulate across a session. The
+    // No waiter is registered: it may still come, so remember the sentinel, but
+    // evict it after the wait window, which bounds `_seenBarriers` instead of
+    // letting it accumulate across a session. The
     // eviction is pure cleanup, so it must never hold the process/event loop
     // open (unref where supported — a no-op with the browser's numeric handle).
     _seenBarriers.add(barrierId);
@@ -567,7 +565,7 @@ function _resolveBarrier(barrierId) {
 
 /**
  * Wait for the `barrier_complete` sentinel for `barrierId` to arrive on the
- * capture:action stream. Bounded so a lost sentinel can never hang a commit —
+ * capture:action stream. Bounded so a lost sentinel can never hang the caller —
  * and truthful about it: resolves `'sentinel'` when the sentinel arrived and
  * `'timeout'` when the bound expired without it, so the caller can surface an
  * expiry instead of finalizing as if delivery had been confirmed.
@@ -632,11 +630,10 @@ async function _completeBarrier(report) {
 }
 
 // Stop capture AND run the in-order commit flush barrier atomically in the
-// backend (docent#298): `stop_capture` drains behind this step's events and
+// backend (docent#298): `stop_capture` drains behind the events so far and
 // returns the barrier report this waits on, per DCP-2. This is the completeness
-// path for a commit while recording, and for leaving the recording view, so
-// what the stop drains is in the recording it was captured in, or is discarded
-// with the re-record it belongs to.
+// path for every stop of a running capture, a commit while recording among
+// them; application-shell.md, "Capture around the panel's actions", lists them.
 async function stopWithCompleteness() {
   await _completeBarrier(await invoke('stop_capture'));
 }
@@ -681,9 +678,9 @@ const _actionEventCallbacks = [];
 // than about anything the person did (DCP-22).
 const _captureNoticeCallbacks = [];
 
-// Handle one message from the capture:action stream. The step-commit flush
+// Handle one message from the capture:action stream. The commit flush
 // barrier (docent#298) rides this same stream: a `barrier_complete` sentinel is
-// consumed here to resolve the pending commit and is never inserted or exported.
+// consumed here to resolve the wait for it and is never inserted or exported.
 function _handleCaptureAction(action) {
   if (action && action.type === 'barrier_complete') {
     _resolveBarrier(action.barrier_id);

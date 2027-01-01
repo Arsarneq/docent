@@ -103,8 +103,8 @@ splices each arriving action into the in-memory pending list by
 `sequence_id` and applies the redaction chokepoint before anything is stored
 ([DCP-2](capture-principles.md#architecture),
 [DCP-11](capture-principles.md#sensitive-value-redaction)); the
-`barrier_complete` sentinel is consumed by the adapter to resolve a commit's
-bounded wait and never enters the pending list or an export
+`barrier_complete` sentinel is consumed by the adapter to resolve its
+bounded wait for the barrier and never enters the pending list or an export
 ([capture principles](capture-principles.md), DCP-2); a `hook_silent` notice
 is consumed by the adapter the same way and shown as a warning
 ([DCP-22](capture-principles.md#architecture)). The pending list itself is
