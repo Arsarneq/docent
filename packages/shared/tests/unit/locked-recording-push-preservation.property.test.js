@@ -673,10 +673,10 @@ describe('A locked recording is preserved in the outbound push at its agreed-or-
     const puts = capturedPuts();
     // Every recording is locked, so each would be sent at its agreed-or-pulled
     // (server) version, and the project metadata converges — the WHOLE assembled
-    // payload equals the server's own state. Per the maintainer's strict-skip
-    // decision, the project is SKIPPED rather than re-sending the server's bytes.
-    // The held-back local edits reach the server on a later cycle, once the
-    // recordings are unlocked and reconciled; nothing is lost by the skip.
+    // payload equals the server's own state, so the project is SKIPPED rather
+    // than re-sending the server's bytes. The held-back local edits reach the
+    // server on a later cycle, once the recordings are unlocked and reconciled;
+    // nothing is lost by the skip.
     assert.equal(
       puts.length,
       0,

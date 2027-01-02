@@ -2142,9 +2142,9 @@ export function coversGrowth({ readFile, readBaseFile, inventories = DOC_INVENTO
 
 /**
  * What the check prints for the grown cells: a heading that says the list does
- * not fail and what to do with it, then one indented line per cell, opening with
- * the document and the line of the row. No notes, one line that says no cell
- * grew, so the log shows the cells were compared.
+ * not fail the check, then one indented line per cell, opening with the document
+ * and the line of the row. No notes, one line that says no cell grew, so the log
+ * shows the cells were compared.
  * @param {GrowthNote[]} notes from {@link coversGrowth}
  * @param {string} baseRef the base the cells were compared with, as given
  * @returns {string[]} the lines to print

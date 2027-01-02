@@ -491,11 +491,8 @@ describe('main — the units of a clause that grew since the base', () => {
 });
 
 describe('what the two growth lists share', () => {
-  it('the heading says what to do with a list and where the rules stand', () => {
-    assert.equal(
-      GROWTH_HEADING,
-      'This does not fail. Hold each to the rules for writing docs (docs/guides/docs-governance.md, Writing docs).',
-    );
+  it('the heading says that a list does not fail the check', () => {
+    assert.equal(GROWTH_HEADING, 'The list does not fail this check.');
   });
 
   it('summaryCell escapes a backslash and then a pipe, and writes other values as text', () => {
