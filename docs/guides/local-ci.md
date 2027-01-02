@@ -113,13 +113,13 @@ node scripts/check-pr-title.js "feat(extension): add export button"
 
 Both are jobs in `test.yml` ([CI gates § The workflow auditors](ci.md#the-workflow-auditors-zizmor-and-actionlint)). actionlint audits the workflow files, and zizmor those and the composite actions, so the natural time to run them locally is right after you edit one:
 
-- **zizmor.** Install [zizmor](https://github.com/zizmorcore/zizmor), for example with `cargo install zizmor --locked` or `pipx install zizmor`. The `zizmor` job pins tool version 1.26.1; use the same version to get identical findings. Then run it over the workflows and the composite actions:
+- **zizmor.** [Install](https://docs.zizmor.sh/installation/) version 1.26.1, the one the `zizmor` job pins, to get identical findings. Then run it over the workflows and the composite actions:
 
   ```bash
   zizmor .github/workflows/ .github/actions/
   ```
 
-  It finds the accepted-findings config at [`.github/zizmor.yml`](../../.github/zizmor.yml) on its own.
+  The accepted findings are in [`.github/zizmor.yml`](../../.github/zizmor.yml).
 
 - **actionlint.** The CI job runs a Docker image, pinned by digest in the `actionlint` job, so CI and this local run agree:
 
@@ -228,20 +228,17 @@ The Rust runs need the frontend dist directory to exist. Run `npm run build:desk
 
 ## Prerequisites
 
-- A container runtime that `act` can talk to, such as **Docker** (Docker Desktop) or Podman.
-- **`act`.** Install it with your package manager, for example `winget install nektos.act` or `brew install act`, or see the [act install docs](https://github.com/nektos/act#installation).
+`act` and the container runtime it needs: [act's installation guide](https://nektosact.com/installation/index.html).
 
 ## One-time config
 
-`act` needs a runner image that has Node and the usual tools. Its default "micro" image is too small. In `~/.actrc`, map the workflow's `ubuntu-latest` to a `catthehacker` image. The `rust-latest` one is named because the jobs that install Rust need rustup, which the plain `act-latest` image does not have:
+The jobs need a larger [runner image](https://nektosact.com/usage/runners.html) than `act`'s smallest. In `~/.actrc`, map the workflow's `ubuntu-latest` to a `catthehacker` image. The `rust-latest` one is named because the jobs that install Rust need rustup, which the plain `act-latest` image does not have:
 
 ```text
 -P ubuntu-latest=catthehacker/ubuntu:rust-latest
 -P ubuntu-24.04=catthehacker/ubuntu:rust-latest
 -P ubuntu-22.04=catthehacker/ubuntu:act-22.04
 ```
-
-The first run pulls the image (about 1 to 2 GB), once.
 
 ## Running a job
 
@@ -273,7 +270,7 @@ Test jobs that `needs: [changes]` want the same payload, so that the filter reso
 
 ## Run-wide debug verbosity
 
-CI has one run-wide verbosity convention, keyed on GitHub's debug flag, `runner.debug == '1'`. You set the flag with the **Enable debug logging** checkbox when you re-run a run, or by setting the `ACTIONS_STEP_DEBUG` secret or variable to `true`. On a normal run all of it is a no-op, so CI output and timing are unchanged. Two mechanisms carry it:
+CI has one run-wide verbosity convention, keyed on GitHub's debug flag, `runner.debug == '1'`. GitHub's documentation says [how to set it](https://docs.github.com/en/actions/how-tos/monitor-workflows/enable-debug-logging). On a normal run all of it is a no-op, so CI output and timing are unchanged. Two mechanisms carry it:
 
 - **Environment knobs.** The composite action [`debug-env`](../../.github/actions/debug-env/action.yml) sits immediately after the checkout step in most `test.yml` jobs and in the `mutation.yml` jobs, and after the early guard steps in the publish workflows. When the flag is on, the action exports the verbosity variables it lists, for Rust, Cargo, npm, Playwright, ESLint and Stylelint, to the rest of the job. Its `DEBUG` value is scoped on purpose: `DEBUG=*` is enormous and can destabilize some libraries.
 - **Per-step flags.** Tools with only a command-line knob are gated inline at their call sites with `runner.debug == '1'` conditionals: Prettier `--log-level debug`, `cargo fmt -- --verbose`, `cargo clippy -v`, `cargo check -v`, `--nocapture` on the Rust test runs, Stryker `--logLevel trace`, `verbose:` on the Codecov upload steps, and `--verbose` on the desktop publish's Tauri build.
