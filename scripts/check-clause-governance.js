@@ -138,13 +138,12 @@ export const CITED_PATH_RE = /(?:[A-Za-z0-9_\-.*{},]+\/)*[A-Za-z0-9_\-.*{},]+\.[
  * answers for the whole set the token names, the files it names today and the
  * ones the tree grows under it later alike. Every entry
  * carries the recorded reason it is not an edge this check should force closed.
- * Five classes (the first three adjudicated 2026-07-17):
+ * Five classes:
  *   1. Verification scripts (`sufficiency-lint.js`, `corpus-compare.js`) that
  *      implement or preserve a clause's contract. Their OWN governing docs
  *      restate the contract with clause cites, and the registry rows couple
  *      clause↔script by name; a `// see` pointer would drag the format area's
- *      whole bundle onto every lint/comparator diff. The maintainer's recorded
- *      call is to leave these open.
+ *      whole bundle onto every lint/comparator diff.
  *   2. Cited implementation or util files whose clause is verified elsewhere —
  *      the citation names the site for orientation, not a per-file governance
  *      edge. Each entry's reason states where the verification actually lives:
@@ -183,7 +182,7 @@ export const ALLOWLIST = new Map([
     'DCP-5\tpackages/desktop/tests/integration/panel-coverage-boost.spec.js',
     'the toggle case for the self-capture exclusion; the spec is governed by the desktop integration doc, which lists it',
   ],
-  // Class 1 — verification scripts (declined coupling; maintainer's open call).
+  // Class 1 — verification scripts.
   [
     'CP-2\tscripts/corpus-compare.js',
     'corpus comparator preserves the capture-completeness contract; governed by the corpus doctrine that cites it by name',

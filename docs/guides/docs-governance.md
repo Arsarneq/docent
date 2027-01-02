@@ -1,6 +1,6 @@
 # Extending the docs governance
 
-The docs governance is the committed data and the lints that bind code to the docs that govern it: the [area map](../../scripts/area-map.json), the [clause registry](../clause-registry.json), the [documentation map](../README.md) and the governance lints in CI. This guide is for a change that touches that binding: adding or moving a doc, adding a code file, minting a clause, editing the map or the registry, or writing a doc passage. What a pull request records about the docs it primes is stated in [CONTRIBUTING](../../.github/CONTRIBUTING.md#docs-disposition-and-change-record). One section is for every reader of a document that states its rules as clauses: [Reading a clause](#reading-a-clause).
+The docs governance is the committed data and the lints that bind code to the docs that govern it: the [area map](../../scripts/area-map.json), the [clause registry](../clause-registry.json), the [documentation map](../README.md) and the governance lints in CI. This guide is for a change that touches that binding: adding or moving a doc, adding a code file, minting a clause, or editing the map or the registry. What a pull request records about the docs it primes is stated in [CONTRIBUTING](../../.github/CONTRIBUTING.md#docs-disposition-and-change-record). One section is for every reader of a document that states its rules as clauses: [Reading a clause](#reading-a-clause).
 
 ## Goals
 
@@ -14,9 +14,7 @@ doc set they bind — must preserve what the machinery exists to deliver:
   Nothing falls out of governance silently.
 - **Usable** — the docs serve human readers first: positive descriptions,
   precise citable clauses, and per-area charters in the
-  [documentation map](../README.md); each passage takes
-  the form that fits what it holds
-  ([Writing docs](#writing-docs-pick-the-form-before-the-sentence)).
+  [documentation map](../README.md).
 - **Minimal context per area** — working in one area should require reading
   that area's docs and no more; a change that drags unrelated docs onto a
   file's governing set is a defect, not a convenience.
@@ -118,13 +116,11 @@ A doc that states its rules as identified clauses keeps each of these true:
 - **Meaning and justification.** A clause's meaning lives in the doctrine
   text; a row's justification states how compliance is verified and why no
   check decides it, never the clause's meaning.
-- **One home and unit length.** `lint:clause-form` checks the rules below as far as a check can read them. The [lint table](ci.md#the-lint-and-freshness-gates) states what it reds on, what it does not see, and where its list of admitted cases lives. What it does not see is a review judgment.
+- **One home.** `lint:clause-form` checks the rules below as far as a check can read them. The [lint table](ci.md#the-lint-and-freshness-gates) states what it reds on, what it does not see, and where its list of admitted cases lives. What it does not see is a review judgment.
   - A rule is stated in one clause. Another clause that needs it cites that clause by its id.
   - Within a document, a departure or an open case is linked to its issue from one clause. A case that holds on two platforms is linked once in each platform's document, on that platform's exception list.
   - A sentence two platform documents both need is stated in the cross-platform clause, and each platform clause cites that clause.
-  - Where a paragraph, a list item or a table row grows, [When a passage grows](#when-a-passage-grows) says what to do.
   - A red is fixed in the clause. No entry is added to the list of admitted cases.
-- **Words before and after.** A pull request shows, for each document that holds clauses, the words it held at the base and the words it holds now ([`scripts/report-clause-doc-words.js`](../../scripts/report-clause-doc-words.js), in the `lint` job's log and summary). The numbers are shown and never a gate: how long a document should be depends on what it has to say. Where a document grew, ask whether the added words state the change's rule or restate, explain or record something else, and cut as [Writing docs](#writing-docs-pick-the-form-before-the-sentence) says.
 - **Lists.** A list inside a clause's scope — bulleted, numbered, a table's
   rows, or an inline series of three or more members of one set — states
   whether it is closed.
@@ -151,56 +147,3 @@ A doc that states its rules as identified clauses keeps each of these true:
   holds that edge, with deliberately-open couplings recorded as a justified
   allowlist in the check. A cited governing doc is governed by itself alone,
   as it takes its own disposition line only.
-
-## Writing docs: pick the form before the sentence
-
-Prose is one form among several, and rarely the best one for structured
-content. Before writing a passage, name what it holds and take the form that
-fits:
-
-| The passage holds                        | Write it as                                                                                                                                                                                  |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The same attributes across several items | A table                                                                                                                                                                                      |
-| Steps in order                           | A numbered list                                                                                                                                                                              |
-| A flow, a lifecycle, or who calls whom   | A figure: a view of the [architecture model](../architecture/system/overview.md#keeping-this-document-true) where the model holds the parts, otherwise a Mermaid diagram (GitHub renders it) |
-| A quantity, or a rule with a formula     | The formula                                                                                                                                                                                  |
-| A command, or the shape of a file        | A code block                                                                                                                                                                                 |
-| A reason, a trade-off, or a single item  | Prose                                                                                                                                                                                        |
-
-A sentence that carries three or more parallel facts is a table or a list
-waiting to be written. Clause text keeps its identifier and its RFC 2119
-wording whatever form surrounds it, and a table or list inside a clause's scope
-still states whether it is closed ([Minting or changing a clause](#minting-or-changing-a-clause)).
-
-Shorter is better, as long as the reader still gets what they need and gets it without effort. Before a passage is done, cut:
-
-- what another home already states: link the home;
-- what the document's reader does not need in order to act on the passage ([Guides with tables](#guides-with-tables) says who that reader is there);
-- words that carry nothing;
-- how the code reaches an outcome, in the texts [Capture text](#capture-text) names.
-
-This list is open. A cut that takes away something the reader needs is a meaning change, not a cut. A form from the table above often says the same in fewer words than prose does.
-
-### Guides with tables
-
-These are [`ci.md`](ci.md), [`local-ci.md`](local-ci.md) and the test guides with a Covers column ([`unit.md`](../test/unit.md), [`e2e.md`](../test/e2e.md), [`integration/desktop.md`](../test/integration/desktop.md), [`desktop-rust.md`](../test/desktop-rust.md) and [`e2e/desktop.md`](../test/e2e/desktop.md)). In them:
-
-- The reader is the one the opening sentence names, where it names one.
-- Cell prose that repeats a workflow goes; the file itself holds it.
-- A Covers cell holds a summary of what the test file covers and names no test; the rest is in the test file.
-- A table a check reads keeps every row, column and cell the check reads, a row of a test guide's suite table keeps the shape [`unit.md`](../test/unit.md) states for it, and the Clause form row keeps what [One home and unit length](#minting-or-changing-a-clause) has it state.
-
-Clause text in these guides is outside these rules, and outside the cut of what the reader does not need.
-
-### Capture text
-
-A capture clause, a row of the session format and the [capture pipeline](../architecture/application/desktop/windows/capture-pipeline.md) document state what the person does and what the file then holds, with the reason for the outcome, the values and measurements it depends on and the departures.
-
-- An entry of an exception list, and a departure or an open case wherever stated, is one sentence per outcome so stated.
-- A departure or an open case also links the open issue that tracks it ([One home and unit length](#minting-or-changing-a-clause)); one with no open issue gets one filed in the pull request that cuts it, and a closed link goes. One that no longer holds is no departure.
-- The steps, and the reason for each, live in the code, its comments and its tests, whichever pull request writes the text. Cutting the steps is a cut only where every outcome they produced is still stated as what the person does and what the file holds. A registry row then names as checked by no case only an outcome a clause states.
-- The history of a departure lives in its issue; what core [CP-18 and CP-19](../architecture/system/capture-principles.md) have the field's documentation state never lives only there.
-
-### When a passage grows
-
-A Covers cell of a test guide and a paragraph, list item or table row of a clause have no length limit. On a pull request two checks of the [lint table](ci.md#the-lint-and-freshness-gates) list, without failing, what grew since the base branch: Test inventories lists each Covers cell of a registered suite inventory that grew in place (a new, moved or renamed row, or a row under a renamed section or guide, is not listed), and Clause form lists each paragraph, list item or table row of a clause that grew or was added (its row states what it does not see). Hold each listed passage to the rules of [Writing docs](#writing-docs-pick-the-form-before-the-sentence). For a whole document that holds clauses, [Words before and after](#minting-or-changing-a-clause) says what to ask.

@@ -234,7 +234,7 @@ Pure-logic extraction and mirrored copies bind JavaScript only, and each entry b
 
 - **Pure-logic extraction.** Extract logic that needs unit testing without a live platform into a pure module (plain data in and out, no `chrome.*` or DOM calls) that the runtime file imports. The unit suite then exercises the real function, not a hand-copied replica. `packages/extension/lib/frame-trust.js` and `packages/extension/lib/redaction-logic.js` name this discipline in their headers and are the pattern to copy. Where shared code must reach platform behavior, it goes through its injected seams ([Shared Core](../docs/architecture/system/shared-core.md#the-adapter-seam)).
 - **Mirrored copies.** A copy of shipped code that a test's verdict stands on carries a parity test. The parity test holds the copy identical to the shipped text, or identical under a stated mechanical transformation. It fails the unit suite when either side moves alone, so the cases pin what ships. Content scripts cannot import modules, so the extension's capture logic deliberately exists as two textual copies: the testable module `packages/extension/content/recorder-logic.js`, and an inline copy between the `BEGIN`/`END MIRRORED CAPTURE LOGIC` markers in `packages/extension/content/recorder.js`. Edit both together, inside the markers only. The service worker's unit suite holds its copies of the append chokepoint and the active-unit helpers the same way (`service-worker-mirror-parity.test.js`). A replica reshaped from the shipped code (simulated state around a re-typed handler, logic lifted out of a DOM callback) has no shipped text to be held to, so it pins only itself. The suite's document names it as such ([JavaScript unit tests](../docs/test/unit.md)); extracting the logic into a pure module is what brings it under test. A test oracle that the shipped code's output is compared against needs no parity test, even where its text matches the shipped code: a drift between them fails the comparison.
-- **Cite the owner of a fact you do not own.** A comment or documentation sentence that asserts something another artifact owns names that owner and stops there. The mechanics the file itself owns stay written out. Use the parenthetical clause cite already in use across the tree, in every language it tracks: `(extension runtime ERT-3)` and `(sync-protocol SP-5)` in JavaScript, `(DCP-12)` in the desktop crate. The headers of [`packages/extension/background/service-worker.js`](../packages/extension/background/service-worker.js) (write ownership) and [`scripts/corpus-compare.js`](../scripts/corpus-compare.js) (the truth files' derivation) are the pattern to copy. A reconcile pass sweeps the whole file it touches, not just the header block.
+- **Cite the owner of a fact you do not own.** A comment or documentation sentence that asserts something another artifact owns names that owner and stops there. The mechanics the file itself owns stay written out. Use the parenthetical clause cite already in use across the tree, in every language it tracks: `(extension runtime ERT-3)` and `(sync-protocol SP-5)` in JavaScript, `(DCP-12)` in the desktop crate. The headers of [`packages/extension/background/service-worker.js`](../packages/extension/background/service-worker.js) (write ownership) and [`scripts/corpus-compare.js`](../scripts/corpus-compare.js) (the truth files' derivation) are the pattern to copy.
 
 ### Rust
 
@@ -362,12 +362,11 @@ review-calibration signal, never a per-PR verdict
 
 ## Extending the Docs Governance
 
-A change that touches the binding between code and docs, or that writes a doc, follows [Extending the docs governance](../docs/guides/docs-governance.md). That guide holds:
+A change that touches the binding between code and docs follows [Extending the docs governance](../docs/guides/docs-governance.md). That guide holds:
 
 - the [goals](../docs/guides/docs-governance.md#goals) every such change preserves, which are also what a governance-data line is judged against;
 - [how to read a clause](../docs/guides/docs-governance.md#reading-a-clause): its identifier, its key words and its scope;
-- [what each kind of change keeps green](../docs/guides/docs-governance.md#what-each-kind-of-change-keeps-green): adding or moving a doc, adding a code file, [minting a clause](../docs/guides/docs-governance.md#minting-or-changing-a-clause);
-- [how to pick a passage's form](../docs/guides/docs-governance.md#writing-docs-pick-the-form-before-the-sentence) when writing docs.
+- [what each kind of change keeps green](../docs/guides/docs-governance.md#what-each-kind-of-change-keeps-green): adding or moving a doc, adding a code file, [minting a clause](../docs/guides/docs-governance.md#minting-or-changing-a-clause).
 
 ## Regression Tests
 
