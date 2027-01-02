@@ -446,7 +446,7 @@ jobs:
         run: npm run lint:architecture-figures
 
       # Every Actions `uses:` must be pinned to a commit SHA, not a mutable tag.
-      # Dependabot bumps the SHA + `# version` comment weekly.
+      # docs/guides/ci.md, Every action is pinned to a commit SHA.
       - name: Check GitHub Actions are SHA-pinned
         run: npm run check:action-pins
 

@@ -167,6 +167,8 @@ updates:
         applies-to: version-updates
         patterns:
           - '*'
+        # Kept out because a new 0.x line counts as a minor update: in the group
+        # it would hold the other updates red until both pins move.
         exclude-patterns:
           - 'windows-core'
         update-types:

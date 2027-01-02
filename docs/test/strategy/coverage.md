@@ -13,7 +13,8 @@ comment from sitting on a stale intermediate value while jobs finish minutes
 apart — the comment only converges once it has seen every upload, so bunching
 them makes it correct sooner. If a job is skipped by a path filter, its artifact
 is absent and that upload is silently skipped, and its flag
-[carries forward](https://docs.codecov.com/docs/carryforward-flags).
+[carries forward](https://docs.codecov.com/docs/carryforward-flags), so that the
+skip does not show as a drop in coverage.
 
 ## Flags and components
 

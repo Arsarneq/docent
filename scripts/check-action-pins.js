@@ -2,13 +2,9 @@
  * check-action-pins.js — Fail if any GitHub Actions `uses:` is not pinned to a
  * full 40-character commit SHA.
  *
- * Pinning to a mutable tag (`actions/checkout@v6`) lets the tag's owner — or an
- * attacker who compromises their account — repoint it at malicious code that then
- * runs in CI. This guard keeps every action SHA-pinned so a future commit,
- * contributor, or agent can't silently reintroduce a tag pin. Local actions and
- * reusable workflows (`./…`) are exempt — they live in this repo. Dependabot
- * (the `github-actions` ecosystem) bumps the SHA + the trailing `# version`
- * comment on its weekly run.
+ * Why, and what the trailing `# version` comment is worth: docs/guides/ci.md,
+ * Every action is pinned to a commit SHA. Local actions and reusable workflows
+ * (`./…`) are exempt — they live in this repo.
  *
  * The offenders and the count of what was READ come from one pass over one
  * read, which is what makes the pass sayable: the green line states how many
