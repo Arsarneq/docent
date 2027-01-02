@@ -32,10 +32,8 @@ Both publish workflows accept a manual **`workflow_dispatch`**, and **a dispatch
 
 **To run one:**
 
-1. Open the **Actions** tab.
-2. In the **left sidebar**, click the specific workflow: **Publish to Chrome Web Store** (extension) or **Publish Desktop App** (desktop). The **Run workflow** button appears _only_ on a workflow's own page, **not** on the default "All workflows" view.
-3. Click **Run workflow**, leave the branch on **`main`**, and click the green **Run workflow** button. (CLI equivalent: `gh workflow run publish.yml --ref main` for the extension, `gh workflow run publish-desktop.yml --ref main` for desktop.) A dry-run builds the **dispatched ref**, so you can also pick a feature branch, not only `main`, to rehearse that branch's publish-workflow changes before merging.
-4. Open the run and read its **Summary** tab. A dry-run shows a **🧪 Dry run — no external side-effects** banner (a real release shows **🚀 Real release …** instead), plus a package/installer block confirming the upload/attach were skipped.
+1. [Start the workflow by hand](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) from **`main`**: **Publish to Chrome Web Store** (extension) or **Publish Desktop App** (desktop). With the CLI: `gh workflow run publish.yml --ref main` or `gh workflow run publish-desktop.yml --ref main`. A dry-run builds the **dispatched ref**, so you can also pick a feature branch to rehearse that branch's publish-workflow changes before merging.
+2. Open the run and read its **Summary** tab. A dry-run shows a **🧪 Dry run — no external side-effects** banner (a real release shows **🚀 Real release …** instead), plus a package/installer block confirming the upload/attach were skipped.
 
 **What it does:** it runs the full test gate ([Test gating](#test-gating-and-the-version-pr)), apply-mode auto-version (into the runner's throwaway checkout), and the package/installer build. The extension zip is built and asserted upload-ready, and a GitHub-dispatched **desktop** dry-run compiles the Windows installer for real on a `windows-latest` runner (build-only; nothing attached). It **skips** the three side-effects: the Chrome Web Store upload, the desktop release-asset attach, and the version-table PR (create + auto-merge).
 
@@ -128,11 +126,7 @@ A single step reads all four: the final Chrome Web Store upload, so a [dry-run](
 
 ### Obtaining the Chrome Web Store credentials
 
-1. Go to the [Google Cloud Console](https://console.cloud.google.com/) and create a project
-2. Enable the **Chrome Web Store API**
-3. Create an **OAuth 2.0 client ID** (Desktop app type). This gives you `CHROME_CLIENT_ID` and `CHROME_CLIENT_SECRET`
-4. Follow the [Chrome Web Store API auth guide](https://developer.chrome.com/docs/webstore/using-api/) to complete the OAuth flow and obtain `CHROME_REFRESH_TOKEN`
-5. Find `CHROME_EXTENSION_ID` in your [Chrome Web Store developer dashboard](https://chrome.google.com/webstore/devconsole): it's the long alphanumeric string in the extension URL
+Google's guide, [Use the Chrome Web Store API](https://developer.chrome.com/docs/webstore/using-api), shows how to get all four. Its item ID is our `CHROME_EXTENSION_ID`.
 
 ### Triggering an extension publish
 

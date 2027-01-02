@@ -1,20 +1,13 @@
 version: 2
-# Each entry groups its minor and patch version updates into one pull request
-# per directory, except the bindings generator's, whose only dependency is the
-# windows-bindgen pin, the Rust version's, whose only dependency is the version
-# rust-toolchain.toml names, and the root npm and src-tauri entries, which put
-# their Tauri packages in a second group of their own (tauri-js, tauri-crates).
-# Security updates are not grouped (applies-to: version-updates),
-# so each advisory still opens its own pull request as soon as a fix is
-# published, and a major version update arrives on its own pull request.
-# The Rust version is an exception to what is said of advisories here:
-# docs/guides/ci.md, The Rust version is pinned.
-# Dependabot reads a 0.x version as major.minor.patch, so a 0.x line change counts
-# as minor and joins its group; the windows-core pin is excluded from its group,
-# so a line bump of either pin keeps its own pull request
-# (the freshness gate below holds it red until both pins move together).
-# What each entry's cooldown does, and why: docs/guides/ci.md, The workflow
-# inventory.
+# What the settings mean: https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+# Our choices:
+# - Minor and patch version updates share one pull request per directory. The
+#   Tauri packages have groups of their own (tauri-js, tauri-crates) and the
+#   windows-core pin is in none; the reasons stand at those entries.
+# - Security updates stay out of the groups, so that each advisory gets a pull
+#   request of its own. The Rust version gets none: docs/guides/ci.md, The Rust
+#   version is pinned.
+# - The cooldown, and why: docs/guides/ci.md, The workflow inventory.
 updates:
   - package-ecosystem: 'npm'
     directory: '/'
@@ -29,12 +22,10 @@ updates:
       # Tauri's JS packages pair with the tauri crates on one major.minor line:
       # the Tauri CLI refuses to build when they differ, and
       # scripts/check-tauri-versions.js (dependency-audit job) reds a PR that
-      # moves one side alone. Dependabot cannot move npm and cargo in one PR, so
-      # each side gets a group of its own (this one and `tauri-crates` below)
-      # instead of riding in the catch-all group; a minor bump lands as one
-      # change carrying both sides, the counterpart pushed onto one bot branch
-      # and the other bot PR closed. A dependency joins the first group it
-      # matches, so this group stays above `npm-root`.
+      # moves one side alone. So each side has a group of its own (this one and
+      # `tauri-crates` below), and a minor bump lands as one pull request of our
+      # own that carries both sides; the two bot PRs are then closed. This group
+      # stays above `npm-root`, which would otherwise take its packages.
       tauri-js:
         applies-to: version-updates
         patterns:
@@ -176,6 +167,8 @@ updates:
         applies-to: version-updates
         patterns:
           - '*'
+        # Kept out because a new 0.x line counts as a minor update: in the group
+        # it would hold the other updates red until both pins move.
         exclude-patterns:
           - 'windows-core'
         update-types:
@@ -186,11 +179,10 @@ updates:
   # lint job's Win32 bindings freshness gate holds this pin and the desktop
   # crate's windows-core pin (the entry above) on one 0.<minor> version line and
   # the committed bindings equal to a fresh run, so a bot PR that moves either
-  # pin off the shared line, or changes the generator's output, stays red: a
-  # minor-line bump lands as one change that moves both pins and regenerates
-  # the bindings; a windows-bindgen bump whose output differs needs the
-  # regeneration pushed onto the bot's branch; a bump that changes neither
-  # passes as it is.
+  # pin off the shared line, or changes the generator's output, stays red. It
+  # lands as one pull request of our own, with both pins where the line moves
+  # and the regenerated bindings, and the bot PR is then closed. A bump that
+  # changes neither passes as it is.
   - package-ecosystem: 'cargo'
     directory: '/packages/desktop/src-tauri/tools/bindgen'
     schedule:

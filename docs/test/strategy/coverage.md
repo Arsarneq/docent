@@ -12,15 +12,16 @@ collects every artifact and uploads them back-to-back. This keeps the Codecov PR
 comment from sitting on a stale intermediate value while jobs finish minutes
 apart — the comment only converges once it has seen every upload, so bunching
 them makes it correct sooner. If a job is skipped by a path filter, its artifact
-is absent and that upload is silently skipped; Codecov `carryforward` keeps the
-flag's last-known coverage.
+is absent and that upload is silently skipped, and its flag
+[carries forward](https://docs.codecov.com/docs/carryforward-flags), so that the
+skip does not show as a drop in coverage.
 
 ## Flags and components
 
-**COV-2.** Coverage is sliced two ways. **Flags** encode _how_ lines were
+**COV-2.** Coverage is sliced two ways. **[Flags](https://docs.codecov.com/docs/flags)** encode _how_ lines were
 covered — the pyramid layer (`unit`, `integration`, `e2e`) crossed with
 language (`javascript`, `rust`), exactly the flags `.github/codecov.yml`
-defines. **Components** encode _which package_ the code lives in (`extension`,
+defines. **[Components](https://docs.codecov.com/docs/components)** encode _which package_ the code lives in (`extension`,
 `desktop`, `shared`) — exactly the path-based filters `.github/codecov.yml`
 defines.
 
