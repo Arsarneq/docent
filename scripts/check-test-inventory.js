@@ -2117,8 +2117,7 @@ function coversCells(content, { section, header }) {
  * row in the same section of the base's document. Only growth in place is
  * listed: a row the base does not hold under that section of that document
  * (a new, moved or renamed row, or one under a renamed section or document)
- * is not. The notes are a report: no length is refused. What to do with a
- * grown cell is in the heading {@link formatGrowth} prints.
+ * is not. The notes are a report: no length is refused.
  * @param {object} opts
  * @param {(f: string) => (string | null)} opts.readFile content reader (null if unreadable)
  * @param {(f: string) => (string | null)} opts.readBaseFile the base's content reader (null if absent there)
@@ -2162,8 +2161,8 @@ export function formatGrowth(notes, baseRef) {
 
 /**
  * The grown cells as markdown for the job summary, so the list shows on the
- * pull request's checks page as well as in the log: a heading, what to do
- * with the list, and one table row per cell. No notes, no text.
+ * pull request's checks page as well as in the log: a heading, that the list
+ * does not fail the check, and one table row per cell. No notes, no text.
  * @param {GrowthNote[]} notes from {@link coversGrowth}
  * @param {string} baseRef the base the cells were compared with, as given
  * @returns {string} the markdown to append, ending in a newline, or ''

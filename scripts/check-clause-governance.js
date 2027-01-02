@@ -182,7 +182,7 @@ export const ALLOWLIST = new Map([
     'DCP-5\tpackages/desktop/tests/integration/panel-coverage-boost.spec.js',
     'the toggle case for the self-capture exclusion; the spec is governed by the desktop integration doc, which lists it',
   ],
-  // Class 1 — verification scripts (declined coupling; maintainer's open call).
+  // Class 1 — verification scripts.
   [
     'CP-2\tscripts/corpus-compare.js',
     'corpus comparator preserves the capture-completeness contract; governed by the corpus doctrine that cites it by name',
