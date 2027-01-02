@@ -11,9 +11,7 @@
  *   1. presence — every job states a `timeout-minutes` bound, so work that
  *      stops making progress ends as a failure at a stated ceiling. One shape
  *      states none: a job that calls a reusable workflow, written as a
- *      job-level `uses:`. The platform admits no `timeout-minutes` on such a
- *      job, and actionlint refuses a file that writes the key there, so what
- *      bounds that work is the called workflow's own job bounds.
+ *      job-level `uses:` (why: docs/guides/ci.md, Every job carries a bound).
  *   2. composition — where a job's steps state bounds of their own, those
  *      bounds add up to less than the job's. A job bound its step bounds can
  *      reach can fire before the last bounded step's own bound does: that step

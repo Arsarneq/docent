@@ -295,7 +295,7 @@ What a red run deleted depends on why it is red. Its log names each deletion it 
 
 ### Scorecard
 
-[`scorecard.yml`](../../.github/workflows/scorecard.yml) (Mondays, plus push to `main`, branch-protection changes, and manual dispatch) runs the [OpenSSF Scorecard](https://github.com/ossf/scorecard/blob/main/docs/checks.md) over the repository. It is monitoring only: results upload as SARIF to the Security tab and never block a PR. Publishing results to the public scorecard site is off by design. Its publish verification rejects SHA-pinned actions as impostor commits, which conflicts with the pinning policy below.
+[`scorecard.yml`](../../.github/workflows/scorecard.yml) (Mondays, plus push to `main`, branch-protection changes, and manual dispatch) runs the [OpenSSF Scorecard](https://github.com/ossf/scorecard/blob/main/docs/checks.md) over the repository. It is monitoring only: results upload as SARIF to the Security tab and never block a PR. This run does not publish its results to the public scorecard site: the Security tab is where they are acted on, and [publishing](https://github.com/ossf/scorecard-action#publishing-results) would give the job one more permission, `id-token: write`.
 
 ## Job bounds and caches
 
@@ -303,7 +303,7 @@ What a red run deleted depends on why it is red. Its log names each deletion it 
 
 Every job of every tracked workflow carries a `timeout-minutes` bound: a ceiling above what its work has been measured to take. When a bound fires, the step or the job ends there and the run is red, so a hang becomes a failure at a stated number rather than at the platform's own limit. The workflow file states each number, and raising one is an edit to its own line, made against measurement.
 
-The one shape that carries none is a job that calls a reusable workflow, as the `test` job each publish workflow gates on does ([above](#the-workflow-inventory)). The platform admits no `timeout-minutes` there, and the job bounds of the called workflow hold its work.
+The one shape that carries none is a job that calls a reusable workflow, as the `test` job each publish workflow gates on does ([above](#the-workflow-inventory)). GitHub [allows no `timeout-minutes` there](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#supported-keywords-for-jobs-that-call-a-reusable-workflow), and the job bounds of the called workflow hold its work.
 
 Some steps carry a bound of their own: a step where a job's time actually goes, or one that can stop making progress without failing (a browser download, a registry install, a suite run). A job's step bounds add up to less than its job bound, so that a step ends by its own bound and not by the job's cancellation. Steps with no bound of their own stay outside that sum. The Job bounds and caches gate ([above](#the-lint-and-freshness-gates)) recomputes the bound each job carries and that sum, and leaves each number to the workflow file.
 
@@ -325,7 +325,7 @@ The **key families** table has one row per writing job name, so a name may write
 | `${{ runner.os }}-playwright-`                                               | `${{ hashFiles('packages/extension/tests/e2e/package-lock.json') }}`       | `~/.cache/ms-playwright`                                                 | `extension-e2e-tests`       | none                                                                         | main ref + exact miss |
 | `${{ runner.os }}-playwright-`                                               | `${{ hashFiles('packages/desktop/tests/integration/package-lock.json') }}` | `~/.cache/ms-playwright`                                                 | `desktop-integration-tests` | none                                                                         | main ref + exact miss |
 
-A restore candidate, exact or by prefix, comes only from entries saved under the same Paths list. The gate holds these rules:
+A restore candidate, exact or by prefix, comes only from entries saved under the same Paths list ([how GitHub matches a key](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-key-matching)). The gate holds these rules:
 
 - Among the families that share a Paths list, no family's name is a prefix of another's. Two writers share one name only where their keys hash different inputs, as the two Playwright writers do. Neither of the two states a fallback, since any prefix would serve the other's artifact.
 - Every family that states a fallback names its own prefix first, so its own newest entry is tried before a sibling's. A fallback after it that reaches a sibling is a warm start: `vectors` has one.
@@ -415,7 +415,7 @@ For running the full CI jobs locally, see
 The repository's rules for `main` decide whether a red check blocks a merge. They are a ruleset, since the branch carries no classic branch protection, and they are repository settings, not a tracked file. What the repository itself shows:
 
 - `ci-gate` aggregates the whole test suite into one always-reported result, built precisely so a single required check can represent the job graph.
-- The workflow and [`.github/codecov.yml`](../../.github/codecov.yml) comments name `codecov/patch` as the required Codecov check, and the `codecov/project` status that file configures as not required. The empty-upload path exists so the required check is reported even on PRs that produce no coverage.
+- The comments in [`.github/codecov.yml`](../../.github/codecov.yml) name `codecov/patch` as the required Codecov check, and the `codecov/project` status that file configures as not required. The empty-upload path exists so the required check is reported even on PRs that produce no coverage.
 - [PUBLISHING](../../.github/PUBLISHING.md#test-gating-and-the-version-pr)
   records that `main` requires zero approvals: the automated version-table
   PR merges on green checks alone, with the release-output guard as the
