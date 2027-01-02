@@ -214,29 +214,20 @@ jobs:
       # from it has produced stale-fingerprint builds. The registry and the git
       # checkouts carry no such state, so they are what this family stores.
       #
-      # That path list is this family's alone, and a restore candidate — exact
-      # or by prefix — comes only from entries saved under the SAME path list.
+      # That path list is this family's alone, and only entries saved under the
+      # SAME path list match a restore
+      # (https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-key-matching).
       # So nothing else can reach this family's entries and it can reach
-      # nothing else's: its `restore-keys` names its own prefix and stops
-      # there, because any wider prefix would be dead weight. The honest cost:
-      # this job runs weekly and cache entries are evicted after seven days of
-      # inactivity, so a missed week starts fully cold — a registry refetch on
-      # top of the baseline build this job performs anyway. That steady state
-      # is accepted design, not a defect to watch.
+      # nothing else's: its `restore-keys` names its own prefix and stops there.
       #
-      # The window is an ACCESS window, which is what makes the weekly cadence
-      # survivable at all: GitHub "will remove any cache entries that have not
-      # been accessed in over 7 days", and evicts for space "in order of last
-      # access date" — so the RESTORE below is itself the access that keeps
-      # this entry alive. The save never refreshes it: it is gated on a
-      # miss, so a live entry is read and never rewritten. A missed week is two
-      # of those windows' silence, and that — not the save gate — is what ages
-      # the entry out.
-      #
-      # The margin that leaves is thin, and knowingly so: a Monday-to-Monday gap
-      # plus the queue delay a scheduled run takes puts each restore at the edge
-      # of the window it refreshes rather than comfortably inside it. Accepted as
-      # written — the cost of landing outside it is the cold start above.
+      # GitHub removes an entry that nobody has accessed for seven days
+      # (https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#usage-limits-and-eviction-policy).
+      # The restore below is the access that keeps this one alive; the save is
+      # gated on a miss and never touches a live entry. The job runs weekly, so
+      # each restore lands at the edge of that window, and a missed week, or a
+      # run that starts late, can start fully cold: a registry refetch on top of
+      # the baseline build this job performs anyway. That is accepted design,
+      # not a defect to watch.
       #
       # Every shard restores this same key and, on a miss in a run on main —
       # the save's own gate below — saves it. The entries
@@ -288,11 +279,8 @@ jobs:
       # before its first mutant. Widening the configuration — a module joining
       # examine_globs, or a binary joining additional_cargo_test_args — or
       # shrinking the shard count is the moment to re-check this number. The
-      # fourth is the cache above: it stores
-      # the registry only, and this job's weekly cadence sits at the platform's
-      # inactivity-eviction window, so what this bound has to cover is the cold
-      # run — a registry refetch and the whole baseline build ahead of the first
-      # mutant — not the warm one alone.
+      # fourth is the cache above: a run can start fully cold, as the note there
+      # says, so this bound has to cover that run and not the warm one alone.
       - name: Run cargo-mutants (scoped)
         working-directory: packages/desktop/src-tauri
         timeout-minutes: 110

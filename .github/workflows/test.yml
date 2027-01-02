@@ -698,10 +698,8 @@ jobs:
       - name: Run extension unit tests with coverage
         run: cd packages/extension && npm run test:coverage
 
-      # Coverage is uploaded to Codecov by the terminal `coverage-upload` job,
-      # not here. Each test job publishes its lcov as an artifact so all uploads
-      # land in one tight window — this keeps the Codecov PR comment from sitting
-      # on a stale intermediate value while jobs finish minutes apart.
+      # The terminal `coverage-upload` job uploads this, not this job. Why:
+      # docs/test/strategy/coverage.md, COV-1.
       - name: Stage JS unit coverage
         run: |
           mkdir -p coverage-artifacts
@@ -1012,11 +1010,11 @@ jobs:
       # Windows image is restorable by a later run on a newer one — a standing
       # residue, stated here rather than keyed around.
       #
-      # `restore-keys` names the fallback a run takes when its exact key is
-      # new. Candidates come only from entries saved under the SAME path list,
-      # so what a prefix can reach is this platform's other registry-and-build
-      # entries, never the single-file tool caches beside them — those are
-      # stored as distinct caches. A sibling family's prefix is a warm start:
+      # How a key and its `restore-keys` find an entry:
+      # https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-key-matching
+      # Only entries saved under the SAME path list match, so a prefix here
+      # reaches this platform's other registry-and-build entries, never the
+      # single-file tool caches. A sibling family's prefix is a warm start:
       # it supplies a populated registry, and the target directory it carries
       # was built by whichever job saved it, so cargo revalidates that rather
       # than trusting it. The floor is the cold start a bare key gives.
@@ -1815,26 +1813,18 @@ jobs:
         working-directory: reference-implementations/mcp-server
         run: npm test
 
-  # Terminal coverage upload. Every test job publishes its lcov as an artifact
-  # rather than uploading to Codecov itself; this job collects them all and
-  # uploads back-to-back in one tight window. Two reasons:
-  #   1. The Codecov PR comment updates on every upload it receives. When
-  #      uploads were spread across jobs finishing minutes apart, the comment
-  #      sat on stale intermediate values (and sometimes never caught the last
-  #      one). Bunching the uploads makes it converge immediately.
-  #   2. A single place owns the flag taxonomy (pyramid layer x language).
+  # Terminal coverage upload: collects the lcov artifact of every
+  # coverage-producing test job and uploads them back-to-back. Why one job does
+  # it, and what becomes of the flag of a skipped job:
+  # docs/test/strategy/coverage.md, COV-1. It is also the one place that tags
+  # the uploads with flags (pyramid layer x language).
   #
-  # Each upload step is guarded by hashFiles() so a path-filter-skipped test
-  # job (whose artifact is therefore absent) is silently ignored. Codecov's
-  # carryforward keeps that flag's last-known coverage in the meantime.
+  # Each upload step runs only when its files are there, so the absent artifact
+  # of a job a path filter skipped is silently ignored.
   #
-  # This job ALWAYS runs (never skipped by path filters). On a docs-/CI-only PR
-  # every test job is skipped, so no artifacts exist — in that case the final
-  # step issues a Codecov `empty-upload`, which tells Codecov the commit has no
-  # coverage to report and to pass its status checks. Without this, the required
-  # codecov/patch check would never be reported on such PRs and GitHub would
-  # block them on "Expected — waiting" forever (codecov/project, configured in
-  # .github/codecov.yml, is not a required check).
+  # This job ALWAYS runs (never skipped by path filters), because its final step
+  # is what a PR with no coverage artifact needs: docs/guides/ci.md, PRs that
+  # touch no filtered path.
   coverage-upload:
     needs:
       - unit-tests
@@ -1954,9 +1944,8 @@ jobs:
           fail_ci_if_error: true
           verbose: ${{ runner.debug == '1' }}
 
-      # No test job produced coverage (docs-/CI-only PR). Tell Codecov the
-      # commit is intentionally coverage-free so it posts passing status checks
-      # instead of leaving the required codecov/patch check unreported.
+      # No test job produced coverage. Why this step: docs/guides/ci.md, PRs that
+      # touch no filtered path.
       - name: Codecov empty upload (no coverage on this commit)
         if: steps.detect.outputs.has_coverage == 'false'
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7

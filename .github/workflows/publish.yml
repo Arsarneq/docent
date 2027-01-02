@@ -25,11 +25,8 @@ jobs:
   # by the same tag check so a desktop-v* release doesn't spin the suite here
   # for nothing.
   #
-  # This job carries no `timeout-minutes` of its own, unlike the one below it: a
-  # job that calls a reusable workflow accepts a fixed set of keys, and that is
-  # not among them — actionlint rejects the file outright when it is added here.
-  # Whatever bounds this work is therefore whatever the called workflow's own
-  # jobs carry.
+  # Why this job carries no `timeout-minutes` of its own: docs/guides/ci.md,
+  # Every job carries a bound.
   test:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'extension-v')
     uses: ./.github/workflows/test.yml
